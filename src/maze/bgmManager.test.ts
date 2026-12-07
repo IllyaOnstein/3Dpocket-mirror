@@ -149,3 +149,18 @@ test("bgmManager keeps BGM silent across track switches when suspended for Game 
   assert.equal(bgmManager.getState().isSuspended, false);
 });
 
+test("bgmManager unlockIfEnabled and rapid track switching keep track metadata consistent", async () => {
+  await bgmManager.play();
+  bgmManager.setTrack("chimerical_presence");
+  bgmManager.unlockIfEnabled();
+  assert.equal(bgmManager.getState().isEnabled, true);
+
+  bgmManager.setTrack("old_eveningstroll");
+  assert.equal(bgmManager.getState().trackId, "old_eveningstroll");
+  bgmManager.setTrack("evening_stroll_20");
+  assert.equal(bgmManager.getState().trackId, "evening_stroll_20");
+  bgmManager.setTrack("chimerical_presence");
+  assert.equal(bgmManager.getState().trackId, "chimerical_presence");
+  assert.equal(bgmManager.getState().isEnabled, true);
+});
+

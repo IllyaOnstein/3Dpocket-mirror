@@ -19,8 +19,20 @@ import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { createLabyrinthMaterials } from "../maze/materials";
-import { buildLabyrinthScene } from "../maze/geometryBuilders";
+import {
+  createLabyrinthMaterials,
+  disposeMap224FloorTextures,
+  loadMap224FloorTextures,
+} from "../maze/materials";
+import {
+  buildLabyrinthScene,
+  disposeCathedralWindowGlbGeometries,
+  disposeFloorKitGlbGeometries,
+  disposeOrnateMirrorGlbGeometries,
+  loadCathedralWindowGlbGeometries,
+  loadFloorKitGlbGeometries,
+  loadOrnateMirrorGlbGeometries,
+} from "../maze/geometryBuilders";
 import {
   AtmospherePresetId,
   createLabyrinthLighting,
@@ -330,8 +342,27 @@ export const MirrorLabyrinthCanvas: React.FC<MirrorLabyrinthCanvasProps> = ({
     let cancelled = false;
     let cleanupScene: (() => void) | null = null;
 
-    const initTimer = window.setTimeout(() => {
+    const initTimer = window.setTimeout(async () => {
       if (cancelled) return;
+
+      const [
+        ornateMirrorAssets,
+        cathedralWindowAssets,
+        floorKitAssets,
+        map224FloorTextures,
+      ] = await Promise.all([
+        loadOrnateMirrorGlbGeometries(),
+        loadCathedralWindowGlbGeometries(),
+        loadFloorKitGlbGeometries(),
+        loadMap224FloorTextures(),
+      ]);
+      if (cancelled) {
+        disposeOrnateMirrorGlbGeometries(ornateMirrorAssets, true);
+        disposeCathedralWindowGlbGeometries(cathedralWindowAssets, true);
+        disposeFloorKitGlbGeometries(floorKitAssets);
+        disposeMap224FloorTextures(map224FloorTextures);
+        return;
+      }
 
       // 1. Software WebGL Guard (detect SwiftShader / llvmpipe / software rasterizer)
       const isSoftwareGl = (() => {
@@ -445,8 +476,17 @@ export const MirrorLabyrinthCanvas: React.FC<MirrorLabyrinthCanvasProps> = ({
       controls.update();
 
       // 4. Build Procedural PBR Materials, 79x80 Labyrinth Geometry & Studio Lighting
-      const materials = createLabyrinthMaterials(renderer);
-      const built = buildLabyrinthScene(materials, isSoftwareGl);
+      const materials = createLabyrinthMaterials(renderer, map224FloorTextures);
+      const built = buildLabyrinthScene(
+        materials,
+        isSoftwareGl,
+        ornateMirrorAssets,
+        cathedralWindowAssets,
+        floorKitAssets,
+      );
+      disposeOrnateMirrorGlbGeometries(ornateMirrorAssets);
+      disposeCathedralWindowGlbGeometries(cathedralWindowAssets);
+      disposeFloorKitGlbGeometries(floorKitAssets);
       scene.add(built.rootGroup);
       scene.add(built.foregroundGroup);
       scene.add(built.godRaysGroup);
@@ -1997,6 +2037,7 @@ export const MirrorLabyrinthCanvas: React.FC<MirrorLabyrinthCanvasProps> = ({
         controls.dispose();
         built.dispose();
         materials.dispose();
+        disposeMap224FloorTextures(map224FloorTextures);
         envRenderTarget.dispose();
         renderer.dispose();
       };

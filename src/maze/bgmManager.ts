@@ -4,7 +4,8 @@
  *
  * Background Music (BGM) Manager for the Dream Mirror Labyrinth.
  * Plays the iconic music box soundtrack "19. Chimerical Presence" (Pocket Mirror: GoldenerTraum).
- * Includes user-gesture unlock, seamless looping, volume control, and reactive listeners.
+ * Includes user-gesture unlock, isolated per-track audio elements (zero switch aborts),
+ * seamless looping, volume control, and reactive listeners.
  */
 
 export type BgmTrackId =
@@ -71,8 +72,14 @@ export interface BgmState {
 
 export type BgmListener = (state: BgmState) => void;
 
+interface TrackAudioEntry {
+  trackId: BgmTrackId;
+  audio: HTMLAudioElement;
+  fallbackIdx: number;
+}
+
 class BgmManager {
-  private audio: HTMLAudioElement | null = null;
+  private trackEntries = new Map<BgmTrackId, TrackAudioEntry>();
   private isPlaying = false;
   private isMuted = false;
   private volume = 0.5;
@@ -83,7 +90,7 @@ class BgmManager {
   private autoPlayAttached = false;
   private userExplicitlyPaused = false;
   private externalSuspended = false;
-  private isSwitchingTrack = false;
+  private playGeneration = 0;
   private lastAutoUnlockAt = 0;
   private unlockListenersActive = false;
   private introLoopsCompleted = 0;
@@ -97,50 +104,66 @@ class BgmManager {
     "keydown",
     "touchstart",
   ] as const;
-  private currentFallbackIdx = 0;
 
   constructor() {
     if (typeof window !== "undefined") {
-      this.initAudio();
+      this.getOrCreateTrackEntry(this.currentTrackId);
       this.setupAutoPlayOnFirstGesture();
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          this.unlockIfEnabled();
+        }
+      });
+      document.addEventListener("pointerlockchange", () => {
+        this.unlockIfEnabled();
+      });
       (window as unknown as Record<string, unknown>).__BGM_STATE__ =
         this.getState();
     }
   }
 
-  private getActiveUrls(): readonly string[] {
-    return BGM_TRACKS[this.currentTrackId].urls;
+  private getActiveAudio(): HTMLAudioElement | null {
+    return this.trackEntries.get(this.currentTrackId)?.audio ?? null;
   }
 
-  private initAudio(): void {
-    if (this.audio) return;
-    try {
-      const urls = this.getActiveUrls();
-      this.audio = new Audio(
-        resolveRuntimeAssetUrl(urls[this.currentFallbackIdx]),
-      );
-      this.audio.loop = true;
-      this.audio.autoplay = false;
-      this.audio.preload = "auto";
-      this.audio.volume = this.volume;
+  private getOrCreateTrackEntry(trackId: BgmTrackId): TrackAudioEntry | null {
+    const existing = this.trackEntries.get(trackId);
+    if (existing) return existing;
+    if (typeof Audio === "undefined") return null;
 
-      this.audio.addEventListener("canplay", () => {
+    const spec = BGM_TRACKS[trackId];
+    try {
+      const audio = new Audio(resolveRuntimeAssetUrl(spec.urls[0]));
+      audio.loop = trackId !== "old_eveningstroll";
+      audio.autoplay = false;
+      audio.preload = "auto";
+      audio.muted = this.isMuted;
+      audio.volume = this.volume;
+
+      const entry: TrackAudioEntry = { trackId, audio, fallbackIdx: 0 };
+      this.trackEntries.set(trackId, entry);
+
+      const isActiveEntry = () =>
+        this.currentTrackId === entry.trackId &&
+        this.trackEntries.get(this.currentTrackId) === entry;
+
+      audio.addEventListener("canplay", () => {
+        if (!isActiveEntry()) return;
         if (
-          !this.isSwitchingTrack &&
           !this.userExplicitlyPaused &&
           !this.externalSuspended &&
-          !this.isPlaying &&
-          this.audio?.paused
+          audio.paused
         ) {
-          this.audio.play().catch(() => {
+          this.play().catch(() => {
             this.attachUnlockListeners();
           });
         }
       });
 
-      this.audio.addEventListener("play", () => {
+      audio.addEventListener("playing", () => {
+        if (!isActiveEntry()) return;
         if (this.externalSuspended || this.userExplicitlyPaused) {
-          this.audio?.pause();
+          audio.pause();
           this.isPlaying = false;
           this.notify();
           return;
@@ -150,17 +173,29 @@ class BgmManager {
         this.notify();
       });
 
-      this.audio.addEventListener("pause", () => {
-        if (this.isSwitchingTrack) return;
-        // If the browser or pointer-lock transition transiently paused the audio
-        // without the user requesting pause or a cutscene suspending BGM, auto-resume
+      audio.addEventListener("play", () => {
+        if (!isActiveEntry()) return;
+        if (this.externalSuspended || this.userExplicitlyPaused) {
+          audio.pause();
+          this.isPlaying = false;
+          this.notify();
+          return;
+        }
+        if (!this.isPlaying) {
+          this.isPlaying = true;
+          this.notify();
+        }
+      });
+
+      audio.addEventListener("pause", () => {
+        if (!isActiveEntry()) return;
+        // Auto-resume if a transient browser/pointer-lock interruption paused the active track
         if (
           !this.userExplicitlyPaused &&
           !this.externalSuspended &&
-          this.audio &&
-          !this.audio.ended
+          !audio.ended
         ) {
-          this.audio.play().catch(() => {
+          this.play().catch(() => {
             this.isPlaying = false;
             this.attachUnlockListeners();
             this.notify();
@@ -171,49 +206,46 @@ class BgmManager {
         this.notify();
       });
 
-      this.audio.addEventListener("ended", () => {
-        if (this.currentTrackId === "old_eveningstroll") {
+      audio.addEventListener("ended", () => {
+        if (!isActiveEntry()) return;
+        if (entry.trackId === "old_eveningstroll") {
           this.introLoopsCompleted++;
-          if (
-            this.audio &&
-            this.introLoopsCompleted >= HORROR_INTRO_LOOPS_BEFORE_LISETTE
-          ) {
-            this.audio.loop = true;
+          if (this.introLoopsCompleted >= HORROR_INTRO_LOOPS_BEFORE_LISETTE) {
+            audio.loop = true;
           }
           this.notify();
         }
-        if (
-          this.audio &&
-          !this.userExplicitlyPaused &&
-          !this.externalSuspended &&
-          !this.isSwitchingTrack
-        ) {
-          this.audio.currentTime = 0;
-          this.audio.play().catch(() => {});
+        if (!this.userExplicitlyPaused && !this.externalSuspended) {
+          audio.currentTime = 0;
+          audio.play().catch(() => {
+            this.attachUnlockListeners();
+          });
         }
       });
 
-      this.audio.addEventListener("error", () => {
-        // Fall back to alternative audio format if current format fails
-        const activeUrls = this.getActiveUrls();
-        if (this.currentFallbackIdx < activeUrls.length - 1) {
-          this.currentFallbackIdx++;
-          if (this.audio) {
-            this.audio.autoplay = false;
-            this.audio.src = resolveRuntimeAssetUrl(
-              activeUrls[this.currentFallbackIdx],
-            );
-            this.audio.load();
-            if (!this.userExplicitlyPaused && !this.externalSuspended) {
-              this.audio.play().catch(() => {
-                this.attachUnlockListeners();
-              });
-            }
+      audio.addEventListener("error", () => {
+        if (entry.fallbackIdx < spec.urls.length - 1) {
+          entry.fallbackIdx++;
+          audio.autoplay = false;
+          audio.src = resolveRuntimeAssetUrl(spec.urls[entry.fallbackIdx]);
+          audio.load();
+          if (
+            isActiveEntry() &&
+            !this.userExplicitlyPaused &&
+            !this.externalSuspended
+          ) {
+            this.play().catch(() => {
+              this.attachUnlockListeners();
+            });
+          } else if (isActiveEntry()) {
+            this.notify();
           }
         }
       });
+
+      return entry;
     } catch {
-      // Audio not supported in this environment
+      return null;
     }
   }
 
@@ -227,19 +259,21 @@ class BgmManager {
           this.removeUnlockListeners();
           return;
         }
-        if (this.audio && !this.audio.paused && this.isPlaying) {
+        const activeAudio = this.getActiveAudio();
+        if (activeAudio && !activeAudio.paused && this.isPlaying) {
           this.removeUnlockListeners();
           return;
         }
         this.lastAutoUnlockAt = Date.now();
         this.play()
           .then(() => {
-            if (this.isPlaying) {
+            const audio = this.getActiveAudio();
+            if (this.isPlaying && audio && !audio.paused) {
               this.removeUnlockListeners();
             }
           })
           .catch(() => {
-            // Keep listeners attached so the next valid gesture unlocks playback
+            // Keep listeners attached until a trusted user gesture succeeds
           });
       };
     }
@@ -257,7 +291,11 @@ class BgmManager {
   }
 
   private removeUnlockListeners(): void {
-    if (!this.unlockListenersActive || !this.onUserGestureBound || typeof window === "undefined") {
+    if (
+      !this.unlockListenersActive ||
+      !this.onUserGestureBound ||
+      typeof window === "undefined"
+    ) {
       return;
     }
     this.unlockListenersActive = false;
@@ -271,14 +309,15 @@ class BgmManager {
     if (this.autoPlayAttached || typeof window === "undefined") return;
     this.autoPlayAttached = true;
 
-    // Attempt instant autoplay; if blocked by browser policy, keep gesture listeners armed until play succeeds
     this.play().catch(() => {
       this.attachUnlockListeners();
     });
   }
 
   public getState(): BgmState {
-    const activeUrls = this.getActiveUrls();
+    const spec = BGM_TRACKS[this.currentTrackId];
+    const entry = this.trackEntries.get(this.currentTrackId);
+    const idx = entry?.fallbackIdx ?? 0;
     return {
       isPlaying: this.isPlaying,
       isEnabled: !this.userExplicitlyPaused,
@@ -288,8 +327,7 @@ class BgmManager {
       trackId: this.currentTrackId,
       trackTitle: this.trackTitle,
       trackTooltip: this.trackTooltip,
-      activeUrl:
-        activeUrls[this.currentFallbackIdx] ?? activeUrls[0] ?? "",
+      activeUrl: spec.urls[idx] ?? spec.urls[0] ?? "",
       introLoopsCompleted: this.introLoopsCompleted,
     };
   }
@@ -305,28 +343,29 @@ class BgmManager {
 
   public setTrack(trackId: BgmTrackId): void {
     if (this.currentTrackId === trackId) return;
+
+    const prevTrackId = this.currentTrackId;
+    const prevEntry = this.trackEntries.get(prevTrackId);
     const spec = BGM_TRACKS[trackId];
+
+    // Switch identity & bump generation BEFORE pausing previous track so any async
+    // "pause" event or pending play() rejection from prevEntry is cleanly ignored.
+    this.playGeneration++;
     this.currentTrackId = trackId;
     this.trackTitle = spec.title;
     this.trackTooltip = spec.tooltip;
-    this.currentFallbackIdx = 0;
     this.introLoopsCompleted = 0;
 
-    if (this.audio) {
-      this.isSwitchingTrack = true;
-      try {
-        this.audio.autoplay = false;
-        this.audio.pause();
-        this.audio.src = resolveRuntimeAssetUrl(spec.urls[0]);
-        this.audio.currentTime = 0;
-        // Keep native loop off for the first 2 plays of the Horror intro so `ended` counts each loop accurately
-        this.audio.loop = trackId !== "old_eveningstroll";
-        this.audio.muted = this.isMuted;
-        this.audio.volume = this.volume;
-        this.audio.load();
-      } finally {
-        this.isSwitchingTrack = false;
-      }
+    if (prevEntry && !prevEntry.audio.paused) {
+      prevEntry.audio.pause();
+    }
+
+    const nextEntry = this.getOrCreateTrackEntry(trackId);
+    if (nextEntry) {
+      nextEntry.audio.currentTime = 0;
+      nextEntry.audio.loop = trackId !== "old_eveningstroll";
+      nextEntry.audio.muted = this.isMuted;
+      nextEntry.audio.volume = this.volume;
 
       if (!this.userExplicitlyPaused && !this.externalSuspended) {
         this.isPlaying = false;
@@ -343,9 +382,12 @@ class BgmManager {
   public setExternalSuspended(suspended: boolean): void {
     this.externalSuspended = suspended;
     if (suspended) {
+      this.playGeneration++;
       this.removeUnlockListeners();
-      if (this.audio && !this.audio.paused) {
-        this.audio.pause();
+      for (const entry of this.trackEntries.values()) {
+        if (!entry.audio.paused) {
+          entry.audio.pause();
+        }
       }
       this.isPlaying = false;
     }
@@ -353,7 +395,9 @@ class BgmManager {
   }
 
   public unlockIfEnabled(): void {
-    if (!this.userExplicitlyPaused && !this.externalSuspended && !this.isPlaying) {
+    if (this.userExplicitlyPaused || this.externalSuspended) return;
+    const activeAudio = this.getActiveAudio();
+    if (!this.isPlaying || (activeAudio && activeAudio.paused)) {
       this.play().catch(() => {});
     }
   }
@@ -382,23 +426,33 @@ class BgmManager {
 
   public async play(): Promise<void> {
     if (this.externalSuspended) {
-      if (this.audio && !this.audio.paused) {
-        this.audio.pause();
+      const audio = this.getActiveAudio();
+      if (audio && !audio.paused) {
+        audio.pause();
       }
       this.isPlaying = false;
       this.notify();
       return;
     }
     this.userExplicitlyPaused = false;
-    if (!this.audio) this.initAudio();
-    if (!this.audio) return;
+    const targetTrack = this.currentTrackId;
+    const entry = this.getOrCreateTrackEntry(targetTrack);
+    if (!entry) return;
 
-    this.audio.muted = this.isMuted;
-    this.audio.volume = this.volume;
+    const gen = ++this.playGeneration;
+    entry.audio.muted = this.isMuted;
+    entry.audio.volume = this.volume;
+
     try {
-      await this.audio.play();
-      if (this.externalSuspended) {
-        this.audio.pause();
+      await entry.audio.play();
+      if (gen !== this.playGeneration || targetTrack !== this.currentTrackId) {
+        if (!entry.audio.paused && targetTrack !== this.currentTrackId) {
+          entry.audio.pause();
+        }
+        return;
+      }
+      if (this.externalSuspended || this.userExplicitlyPaused) {
+        entry.audio.pause();
         this.isPlaying = false;
         this.notify();
         return;
@@ -407,8 +461,11 @@ class BgmManager {
       this.removeUnlockListeners();
       this.notify();
     } catch (err) {
+      if (gen !== this.playGeneration || targetTrack !== this.currentTrackId) {
+        return;
+      }
       this.isPlaying = false;
-      if (!this.externalSuspended) {
+      if (!this.externalSuspended && !this.userExplicitlyPaused) {
         this.attachUnlockListeners();
       }
       this.notify();
@@ -417,14 +474,14 @@ class BgmManager {
   }
 
   public pause(): void {
+    this.playGeneration++;
     this.userExplicitlyPaused = true;
     this.removeUnlockListeners();
-    if (!this.audio) {
-      this.isPlaying = false;
-      this.notify();
-      return;
+    for (const entry of this.trackEntries.values()) {
+      if (!entry.audio.paused) {
+        entry.audio.pause();
+      }
     }
-    this.audio.pause();
     this.isPlaying = false;
     this.notify();
   }
@@ -445,8 +502,8 @@ class BgmManager {
 
   public setVolume(vol: number): void {
     this.volume = Math.max(0, Math.min(1, vol));
-    if (this.audio) {
-      this.audio.volume = this.volume;
+    for (const entry of this.trackEntries.values()) {
+      entry.audio.volume = this.volume;
     }
     if (this.volume === 0 && !this.isMuted) {
       this.setMuted(true);
@@ -459,8 +516,8 @@ class BgmManager {
 
   public setMuted(muted: boolean): void {
     this.isMuted = muted;
-    if (this.audio) {
-      this.audio.muted = muted;
+    for (const entry of this.trackEntries.values()) {
+      entry.audio.muted = muted;
     }
     this.notify();
   }

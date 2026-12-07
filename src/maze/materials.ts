@@ -7,6 +7,89 @@
  */
 
 import * as THREE from "three";
+import { resolveRuntimeAssetUrl } from "../utils/assetUrl";
+
+export interface Map224FloorTextures {
+  controlMap: THREE.Texture;
+  diamondAlbedo: THREE.Texture;
+  diamondDetail: THREE.Texture;
+  cobbleAlbedo: THREE.Texture;
+  cobbleDetail: THREE.Texture;
+  cracksAtlas: THREE.Texture;
+}
+
+const MAP224_FLOOR_TEX_URLS = {
+  controlMap: "/assets/textures/map224_floor_control.png",
+  diamondAlbedo: "/assets/textures/map224_diamond_albedo.png",
+  diamondDetail: "/assets/textures/map224_diamond_detail.png",
+  cobbleAlbedo: "/assets/textures/map224_cobble_albedo.png",
+  cobbleDetail: "/assets/textures/map224_cobble_detail.png",
+  cracksAtlas: "/assets/textures/map224_cracks.png",
+} as const;
+
+export async function loadMap224FloorTextures(): Promise<Map224FloorTextures | null> {
+  const loader = new THREE.TextureLoader();
+  try {
+    const [
+      controlMap,
+      diamondAlbedo,
+      diamondDetail,
+      cobbleAlbedo,
+      cobbleDetail,
+      cracksAtlas,
+    ] = await Promise.all([
+      loader.loadAsync(resolveRuntimeAssetUrl(MAP224_FLOOR_TEX_URLS.controlMap)),
+      loader.loadAsync(resolveRuntimeAssetUrl(MAP224_FLOOR_TEX_URLS.diamondAlbedo)),
+      loader.loadAsync(resolveRuntimeAssetUrl(MAP224_FLOOR_TEX_URLS.diamondDetail)),
+      loader.loadAsync(resolveRuntimeAssetUrl(MAP224_FLOOR_TEX_URLS.cobbleAlbedo)),
+      loader.loadAsync(resolveRuntimeAssetUrl(MAP224_FLOOR_TEX_URLS.cobbleDetail)),
+      loader.loadAsync(resolveRuntimeAssetUrl(MAP224_FLOOR_TEX_URLS.cracksAtlas)),
+    ]);
+
+    controlMap.colorSpace = THREE.NoColorSpace;
+    controlMap.wrapS = THREE.ClampToEdgeWrapping;
+    controlMap.wrapT = THREE.ClampToEdgeWrapping;
+    controlMap.minFilter = THREE.LinearFilter;
+    controlMap.magFilter = THREE.LinearFilter;
+    controlMap.generateMipmaps = false;
+
+    for (const tex of [diamondAlbedo, cobbleAlbedo]) {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+    }
+
+    for (const tex of [diamondDetail, cobbleDetail, cracksAtlas]) {
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+    }
+
+    return {
+      controlMap,
+      diamondAlbedo,
+      diamondDetail,
+      cobbleAlbedo,
+      cobbleDetail,
+      cracksAtlas,
+    };
+  } catch (err) {
+    console.warn("Falling back to procedural floor canvas textures:", err);
+    return null;
+  }
+}
+
+export function disposeMap224FloorTextures(
+  textures: Map224FloorTextures | null | undefined,
+): void {
+  if (!textures) return;
+  textures.controlMap.dispose();
+  textures.diamondAlbedo.dispose();
+  textures.diamondDetail.dispose();
+  textures.cobbleAlbedo.dispose();
+  textures.cobbleDetail.dispose();
+  textures.cracksAtlas.dispose();
+}
 
 export interface LabyrinthMaterials {
   checkeredMarble: THREE.MeshStandardMaterial;
@@ -499,34 +582,25 @@ function createMirrorBackingTexture(maxAnisotropy: number): THREE.CanvasTexture 
   canvas.height = h;
   const ctx = canvas.getContext("2d")!;
 
-  const grad = ctx.createLinearGradient(0, 0, w, h);
-  grad.addColorStop(0, "#2b3014");
-  grad.addColorStop(0.45, "#21250e");
-  grad.addColorStop(1, "#151808");
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, "#3a2d22");
+  grad.addColorStop(0.5, "#2b2119");
+  grad.addColorStop(1, "#1d1610");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle diagonal antique backing sheen bands matching _SF_MirrorMaze_Cover
-  ctx.fillStyle = "rgba(62, 68, 24, 0.38)";
-  ctx.beginPath();
-  ctx.moveTo(0, h * 0.25);
-  ctx.lineTo(w, h * 0.65);
-  ctx.lineTo(w, h * 0.82);
-  ctx.lineTo(0, h * 0.42);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = "rgba(52, 58, 20, 0.28)";
-  ctx.beginPath();
-  ctx.moveTo(0, h * 0.58);
-  ctx.lineTo(w * 0.85, h);
-  ctx.lineTo(w * 0.55, h);
-  ctx.lineTo(0, h * 0.72);
-  ctx.closePath();
-  ctx.fill();
+  // Fine vertical antique walnut woodgrain streaks
+  for (let x = 2; x < w; x += 4) {
+    const shade = ((x * 37) % 19) / 19;
+    ctx.fillStyle =
+      shade > 0.5
+        ? `rgba(74, 56, 40, ${0.08 + shade * 0.10})`
+        : `rgba(14, 10, 7, ${0.10 + (1 - shade) * 0.12})`;
+    ctx.fillRect(x, 0, 2, h);
+  }
 
   // Dark recessed border shadow inside the frame
-  ctx.strokeStyle = "rgba(8, 10, 4, 0.85)";
+  ctx.strokeStyle = "rgba(8, 6, 4, 0.82)";
   ctx.lineWidth = 14;
   ctx.strokeRect(4, 4, w - 8, h - 8);
 
@@ -1134,16 +1208,16 @@ function createDreamMirrorTexture(
 
   const grad = ctx.createLinearGradient(0, 0, w, h);
   if (isRoseShrine) {
-    grad.addColorStop(0, "#ffffff");
-    grad.addColorStop(0.3, "#f7d4ff");
-    grad.addColorStop(0.65, "#b388eb");
-    grad.addColorStop(1, "#4a307a");
+    grad.addColorStop(0, "#e9c8ff");
+    grad.addColorStop(0.32, "#b585e8");
+    grad.addColorStop(0.68, "#5d3b96");
+    grad.addColorStop(1, "#251447");
   } else {
-    grad.addColorStop(0, "#eefbff");
-    grad.addColorStop(0.32, "#bfe6e8");
-    grad.addColorStop(0.62, "#7ca8b8");
-    grad.addColorStop(0.88, "#45687a");
-    grad.addColorStop(1, "#233947");
+    grad.addColorStop(0, "#b8dceb");
+    grad.addColorStop(0.30, "#75a3b8");
+    grad.addColorStop(0.62, "#3c5f72");
+    grad.addColorStop(0.88, "#1e3442");
+    grad.addColorStop(1, "#0f1c26");
   }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
@@ -1190,11 +1264,11 @@ function createDreamMirrorTexture(
   }
   ctx.restore();
 
-  // Diagonal specular light streaks (iconic in _SF_MirrorMaze_Cover & Reference 1)
+  // Delicate diagonal crystal specular light glints (high-contrast antique mercury glass)
   ctx.save();
   ctx.fillStyle = isRoseShrine
-    ? "rgba(255, 245, 255, 0.6)"
-    : "rgba(235, 255, 255, 0.58)";
+    ? "rgba(255, 235, 255, 0.24)"
+    : "rgba(220, 248, 255, 0.22)";
   ctx.beginPath();
   ctx.moveTo(0, h * 0.58);
   ctx.lineTo(w * 0.72, 0);
@@ -1203,7 +1277,7 @@ function createDreamMirrorTexture(
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = "rgba(255, 255, 255, 0.38)";
+  ctx.fillStyle = "rgba(230, 250, 255, 0.14)";
   ctx.beginPath();
   ctx.moveTo(w * 0.12, h);
   ctx.lineTo(w, h * 0.22);
@@ -1276,10 +1350,10 @@ function createBaroqueGoldReliefTextures(maxAnisotropy: number): {
 
   // 1. Warm, luminous 24k antique gold leaf base
   const baseGrad = ctx.createLinearGradient(0, 0, size, size);
-  baseGrad.addColorStop(0, "#dfb444");
-  baseGrad.addColorStop(0.35, "#f0ca62");
-  baseGrad.addColorStop(0.65, "#c9972c");
-  baseGrad.addColorStop(1, "#e5bc4c");
+  baseGrad.addColorStop(0, "#d8b460");
+  baseGrad.addColorStop(0.35, "#ead082");
+  baseGrad.addColorStop(0.65, "#c59c46");
+  baseGrad.addColorStop(1, "#dfbd66");
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, size, size);
 
@@ -1288,77 +1362,23 @@ function createBaroqueGoldReliefTextures(maxAnisotropy: number): {
   rCtx.fillStyle = "#484848";
   rCtx.fillRect(0, 0, size, size);
 
-  // 2. Subtle fine-brushed gold leaf grain & delicate Baroque damask engraving
-  const step = 128;
-  for (let gy = -1; gy <= size / step; gy++) {
-    for (let gx = -1; gx <= size / step; gx++) {
-      const cx = (gx + 0.5) * step;
-      const cy = (gy + 0.5) * step;
-
-      const drawScrollMotif = (
-        targetCtx: CanvasRenderingContext2D,
-        strokeCol: string,
-        lineW: number,
-        fillCol: string,
-      ) => {
-        targetCtx.save();
-        targetCtx.translate(cx, cy);
-        targetCtx.strokeStyle = strokeCol;
-        targetCtx.fillStyle = fillCol;
-        targetCtx.lineWidth = lineW;
-        targetCtx.lineCap = "round";
-
-        for (const sx of [-1, 1]) {
-          for (const sy of [-1, 1]) {
-            targetCtx.save();
-            targetCtx.scale(sx, sy);
-
-            targetCtx.beginPath();
-            targetCtx.moveTo(0, 8);
-            targetCtx.bezierCurveTo(22, 6, 48, 22, 46, 44);
-            targetCtx.bezierCurveTo(44, 60, 24, 62, 18, 48);
-            targetCtx.bezierCurveTo(14, 38, 26, 32, 30, 42);
-            targetCtx.stroke();
-
-            targetCtx.beginPath();
-            targetCtx.moveTo(16, 18);
-            targetCtx.quadraticCurveTo(42, 8, 56, 26);
-            targetCtx.quadraticCurveTo(44, 24, 32, 30);
-            targetCtx.stroke();
-
-            targetCtx.beginPath();
-            targetCtx.arc(46, 44, 5.5, 0, Math.PI * 2);
-            targetCtx.fill();
-
-            targetCtx.restore();
-          }
-        }
-
-        targetCtx.beginPath();
-        targetCtx.arc(0, 0, 11, 0, Math.PI * 2);
-        targetCtx.fill();
-        targetCtx.stroke();
-
-        targetCtx.restore();
-      };
-
-      // Warm golden-amber patina recess (no black stripes)
-      drawScrollMotif(ctx, "rgba(158, 110, 22, 0.42)", 9, "rgba(158, 110, 22, 0.42)");
-      // Mid-gold sculpted body
-      drawScrollMotif(ctx, "#e8c052", 6, "#e2b848");
-      // Bright burnished 24k gold crest highlight
-      drawScrollMotif(ctx, "#fff2b2", 2.8, "#ffea98");
-
-      // Subtle engraving bump map
-      drawScrollMotif(bCtx, "#555555", 9, "#555555");
-      drawScrollMotif(bCtx, "#b0b0b0", 6, "#b8b8b8");
-      drawScrollMotif(bCtx, "#e8e8e8", 2.8, "#e8e8e8");
-
-      // Silky metallic roughness variation
-      drawScrollMotif(rCtx, "#686868", 9, "#686868");
-      drawScrollMotif(rCtx, "#383838", 6, "#343434");
-      drawScrollMotif(rCtx, "#242424", 2.8, "#242424");
-    }
+  // 2. Subtle fine-brushed gold leaf grain & delicate micro-hammered patina (lets real 3D geometry & AO shine)
+  let seed = 4099;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 900; i++) {
+    const x = nextRand() * size;
+    const y = nextRand() * size;
+    const len = 14 + nextRand() * 34;
+    const dark = nextRand() > 0.48;
+    ctx.fillStyle = dark ? "rgba(110, 76, 18, 0.08)" : "rgba(255, 244, 198, 0.09)";
+    ctx.fillRect(x, y, len, 1.5);
+    bCtx.fillStyle = dark ? "rgba(92, 92, 92, 0.22)" : "rgba(176, 176, 176, 0.22)";
+    bCtx.fillRect(x, y, len, 1.5);
+    rCtx.fillStyle = dark ? "rgba(96, 96, 96, 0.25)" : "rgba(42, 42, 42, 0.25)";
+    rCtx.fillRect(x, y, len, 1.5);
   }
 
   const map = new THREE.CanvasTexture(colorCanvas);
@@ -1380,10 +1400,199 @@ function createBaroqueGoldReliefTextures(maxAnisotropy: number): {
   return { map, bumpMap, roughnessMap };
 }
 
+function applyMap224WorldFloorShader(
+  material: THREE.MeshStandardMaterial,
+  opts: {
+    timeUniform: { value: number };
+    horrorUniform: { value: number };
+    floorTextures: Map224FloorTextures | null | undefined;
+    role: 0 | 1 | 2 | 3; // 0=corridor diamond, 1=rotunda, 2=terrace/cliff cobble, 3=shrine dais
+  },
+): void {
+  const { timeUniform, horrorUniform, floorTextures, role } = opts;
+  material.customProgramCacheKey = () =>
+    `map224-floor-v2-r${role}-${floorTextures ? "tex" : "proc"}`;
+
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = timeUniform;
+    shader.uniforms.uHorror = horrorUniform;
+    if (floorTextures) {
+      shader.uniforms.uFloorControlMap = { value: floorTextures.controlMap };
+      shader.uniforms.uDiamondAlbedo = { value: floorTextures.diamondAlbedo };
+      shader.uniforms.uDiamondDetail = { value: floorTextures.diamondDetail };
+      shader.uniforms.uCobbleAlbedo = { value: floorTextures.cobbleAlbedo };
+      shader.uniforms.uCobbleDetail = { value: floorTextures.cobbleDetail };
+      shader.uniforms.uCracksAtlas = { value: floorTextures.cracksAtlas };
+    }
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNormalFloor;`,
+      )
+      .replace(
+        "#include <worldpos_vertex>",
+        `#include <worldpos_vertex>
+        vec4 customFloorWorldPos = vec4(transformed, 1.0);
+        vec3 customFloorWorldNorm = objectNormal;
+        #ifdef USE_INSTANCING
+          customFloorWorldPos = instanceMatrix * customFloorWorldPos;
+          customFloorWorldNorm = mat3(instanceMatrix) * customFloorWorldNorm;
+        #endif
+        vWorldPos = (modelMatrix * customFloorWorldPos).xyz;
+        vWorldNormalFloor = normalize(mat3(modelMatrix) * customFloorWorldNorm);`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        uniform float uTime;
+        uniform float uHorror;
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNormalFloor;
+        ${
+          floorTextures
+            ? `
+        uniform sampler2D uFloorControlMap;
+        uniform sampler2D uDiamondAlbedo;
+        uniform sampler2D uDiamondDetail;
+        uniform sampler2D uCobbleAlbedo;
+        uniform sampler2D uCobbleDetail;
+        uniform sampler2D uCracksAtlas;
+        `
+            : ""
+        }`,
+      )
+      .replace(
+        "#include <map_fragment>",
+        floorTextures
+          ? `
+        vec2 m224CtrlUv = clamp(
+          vec2((vWorldPos.x + 39.5) / 79.0, 1.0 - (vWorldPos.z + 40.0) / 80.0),
+          vec2(0.0005),
+          vec2(0.9995)
+        );
+        vec3 m224Ctrl = texture2D(uFloorControlMap, m224CtrlUv).rgb;
+        vec2 m224DiamUv = vec2(vWorldPos.x + 39.5, vWorldPos.z + 40.0);
+        vec2 m224CobUv = m224DiamUv * 0.45;
+        vec3 m224DiamAlb = texture2D(uDiamondAlbedo, m224DiamUv).rgb;
+        vec3 m224DiamDet = texture2D(uDiamondDetail, m224DiamUv).rgb;
+        vec3 m224CobAlb = texture2D(uCobbleAlbedo, m224CobUv).rgb;
+        vec3 m224CobDet = texture2D(uCobbleDetail, m224CobUv).rgb;
+        vec3 m224Crack1 = texture2D(uCracksAtlas, m224DiamUv * 0.27).rgb;
+        vec3 m224Crack2 = texture2D(uCracksAtlas, vec2(m224DiamUv.y, -m224DiamUv.x) * 0.17 + vec2(0.37, 0.71)).rgb;
+
+        float cliffWallMask = 1.0 - smoothstep(0.35, 0.72, abs(vWorldNormalFloor.y));
+        vec2 cliffSideUv = vec2(vWorldPos.x + vWorldPos.z, vWorldPos.y * 1.45) * 0.65;
+        vec3 finalCobAlb = mix(m224CobAlb, texture2D(uCobbleAlbedo, cliffSideUv).rgb, cliffWallMask);
+
+        // Signed crust height: > 0.50 = carved marble slab resting ON TOP of underlying split cobblestone
+        float shardOffset = (m224Crack1.b - 0.5) * 0.085 + (m224Crack2.b - 0.5) * 0.035;
+        float diamLuma = dot(m224DiamAlb, vec3(0.3, 0.5, 0.2));
+        float groutSnap = (1.0 - smoothstep(0.0, 0.06, diamLuma)) * 0.025;
+        float crustVal = m224Ctrl.r + shardOffset - groutSnap;
+        ${role === 3 ? "crustVal = max(crustVal, 0.58);" : ""}
+
+        // Razor-sharp crust boundary cut (~4mm AA transition; ZERO ghost transparency fade!)
+        float crustAa = max(fwidth(crustVal), 0.0045);
+        float isMarbleCrust = ${
+          role === 2
+            ? "0.0;"
+            : "(1.0 - cliffWallMask) * smoothstep(0.50 - crustAa, 0.50 + crustAa, crustVal);"
+        }
+
+        // Physical thickness drop shadow cast from upper marble slab onto exposed stone below
+        float distBelowCrust = clamp((0.50 - crustVal) / 0.075, 0.0, 1.0);
+        float crustDropShadow = mix(0.18, 1.0, pow(distBelowCrust, 0.72));
+        vec3 stoneShaded = finalCobAlb * crustDropShadow;
+
+        // Sharp angular branching fissures + pale chipped stone bevel rim on marble tiles
+        float fractureStress = clamp(1.0 - max(crustVal - 0.50, 0.0) / 0.28, 0.36, 1.0);
+        float crackCore = clamp(m224Crack1.r + m224Crack2.r * 0.65, 0.0, 1.0) * fractureStress;
+        float crackRim = clamp(m224Crack1.g + m224Crack2.g * 0.55, 0.0, 1.0) * fractureStress * (1.0 - crackCore);
+        float marbleLip = smoothstep(0.522, 0.507, crustVal) * smoothstep(0.498, 0.504, crustVal);
+
+        vec3 marbleShaded = mix(m224DiamAlb, vec3(0.006, 0.015, 0.012), crackCore * 0.94);
+        marbleShaded += crackRim * vec3(0.22, 0.32, 0.27);
+        marbleShaded = mix(marbleShaded, vec3(0.68, 0.80, 0.74), marbleLip * 0.55);
+
+        vec3 m224BaseCol = mix(stoneShaded, marbleShaded, isMarbleCrust);
+        float m224Rough = mix(m224CobDet.b, mix(m224DiamDet.b, 0.96, crackCore), isMarbleCrust);
+        vec2 m224Nxy = mix(m224CobDet.rg, m224DiamDet.rg, isMarbleCrust) * 2.0 - 1.0;
+        m224Nxy += isMarbleCrust * vec2(crackRim - crackCore) * 0.75;
+        m224Nxy += isMarbleCrust * marbleLip * vec2(dFdx(crustVal), dFdy(crustVal)) * 24.0;
+
+        float voidDropFade = smoothstep(-0.48, -0.04, vWorldPos.y);
+        float cliffAO = mix(0.45, 1.0, m224Ctrl.g);
+        cliffAO *= ${role === 2 ? "(0.32 + 0.68 * voidDropFade)" : "(0.48 + 0.52 * voidDropFade)"};
+        // Calibrate stone linear albedo separately for high-key Dream HDR lights vs low-key Horror mode
+        vec3 dreamCol = pow(max(m224BaseCol, vec3(0.0)), vec3(1.48)) * ${role === 1 ? "0.40" : "0.56"};
+        vec3 horrorCol = pow(max(m224BaseCol, vec3(0.0)), vec3(1.16)) * 1.10;
+        m224BaseCol = mix(dreamCol, horrorCol, clamp(uHorror, 0.0, 1.0));
+        m224BaseCol *= cliffAO;
+        ${role === 3 ? "m224BaseCol = mix(m224BaseCol, m224BaseCol * vec3(1.16, 0.86, 1.24), 0.65);" : ""}
+        diffuseColor.rgb *= m224BaseCol;
+        `
+          : `#include <map_fragment>`,
+      )
+      .replace(
+        "#include <roughnessmap_fragment>",
+        floorTextures
+          ? `
+        #include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 1.0, clamp(m224Rough * 0.72, 0.0, 1.0));
+        `
+          : `#include <roughnessmap_fragment>`,
+      )
+      .replace(
+        "#include <normal_fragment_maps>",
+        floorTextures
+          ? `
+        #include <normal_fragment_maps>
+        vec3 m224WorldPerturb = vec3(m224Nxy.x, 0.0, m224Nxy.y) * (0.45 * (1.0 - cliffWallMask));
+        normal = normalize(normal + (viewMatrix * vec4(m224WorldPerturb, 0.0)).xyz);
+        `
+          : `#include <normal_fragment_maps>`,
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        floorTextures
+          ? `
+        #include <emissivemap_fragment>
+        totalEmissiveRadiance += vec3(0.54, 0.05, 0.32) * m224Ctrl.b * (0.55 + 0.45 * voidDropFade);
+        `
+          : `#include <emissivemap_fragment>`,
+      )
+      .replace(
+        "#include <dithering_fragment>",
+        `
+        float wave1 = sin(vWorldPos.x * 0.35 + vWorldPos.z * 0.25 + uTime * 0.6) * 0.5 + 0.5;
+        float wave2 = cos(vWorldPos.x * 0.22 - vWorldPos.z * 0.38 - uTime * 0.4) * 0.5 + 0.5;
+        vec3 dreamTint = mix(vec3(0.92, 0.98, 1.02), vec3(0.99, 0.94, 1.06), wave1 * wave2);
+        vec3 horrorTint = mix(vec3(0.76, 0.96, 0.88), vec3(0.88, 1.02, 0.94), wave1 * wave2);
+        gl_FragColor.rgb *= mix(dreamTint, horrorTint, clamp(uHorror, 0.0, 1.0));
+        #include <dithering_fragment>
+        `,
+      );
+  };
+}
+
 export function createLabyrinthMaterials(
   renderer: THREE.WebGLRenderer,
+  floorTextures?: Map224FloorTextures | null,
 ): LabyrinthMaterials {
   const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+
+  if (floorTextures) {
+    floorTextures.diamondAlbedo.anisotropy = maxAnisotropy;
+    floorTextures.diamondDetail.anisotropy = maxAnisotropy;
+    floorTextures.cobbleAlbedo.anisotropy = maxAnisotropy;
+    floorTextures.cobbleDetail.anisotropy = maxAnisotropy;
+    floorTextures.cracksAtlas.anisotropy = maxAnisotropy;
+  }
 
   const checkered = createCheckeredMarbleTextures(maxAnisotropy);
   const rotundaFloorTex = createRotundaFloorTextures(maxAnisotropy);
@@ -1408,153 +1617,140 @@ export function createLabyrinthMaterials(
     value: new THREE.Vector3(32, 48, 22).normalize(),
   };
 
-  // 1. Checkered Harlequin Marble Floor with subtle iridescent shimmer
+  // 1. Checkered Harlequin Marble Floor with authentic world-space Map224 blending
   const checkeredMarble = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    map: checkered.map,
-    bumpMap: checkered.bumpMap,
-    bumpScale: 0.035,
-    roughnessMap: checkered.roughnessMap,
-    roughness: 0.24,
-    metalness: 0.18,
-    envMapIntensity: 1.35,
+    map: floorTextures ? null : checkered.map,
+    bumpMap: floorTextures ? null : checkered.bumpMap,
+    bumpScale: floorTextures ? 0.0 : 0.035,
+    roughnessMap: floorTextures ? null : checkered.roughnessMap,
+    roughness: floorTextures ? 0.52 : 0.24,
+    metalness: floorTextures ? 0.0 : 0.18,
+    envMapIntensity: floorTextures ? 0.16 : 1.35,
+  });
+  applyMap224WorldFloorShader(checkeredMarble, {
+    timeUniform,
+    horrorUniform,
+    floorTextures,
+    role: 0,
   });
 
-  // Inject subtle crystalline lavender-blue caustic shimmer (or blood-moon crimson pulse in Horror Mode)
-  checkeredMarble.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = timeUniform;
-    shader.uniforms.uHorror = horrorUniform;
-    shader.vertexShader = shader.vertexShader.replace(
-      "#include <common>",
-      `#include <common>
-      varying vec3 vWorldPos;`,
-    );
-    shader.vertexShader = shader.vertexShader.replace(
-      "#include <worldpos_vertex>",
-      `#include <worldpos_vertex>
-      vec4 customFloorWorldPos = vec4(transformed, 1.0);
-      #ifdef USE_INSTANCING
-        customFloorWorldPos = instanceMatrix * customFloorWorldPos;
-      #endif
-      vWorldPos = (modelMatrix * customFloorWorldPos).xyz;`,
-    );
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <common>",
-      `#include <common>
-      uniform float uTime;
-      uniform float uHorror;
-      varying vec3 vWorldPos;`,
-    );
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <dithering_fragment>",
-      `
-      // Subtle dreamy lavender & sapphire caustic modulation matching Reference 1,
-      // or Map224 spectral mint-jade & deep abyssal pine-teal grading in Horror Mode
-      float wave1 = sin(vWorldPos.x * 0.35 + vWorldPos.z * 0.25 + uTime * 0.6) * 0.5 + 0.5;
-      float wave2 = cos(vWorldPos.x * 0.22 - vWorldPos.z * 0.38 - uTime * 0.4) * 0.5 + 0.5;
-      vec3 dreamTint = mix(vec3(0.84, 0.88, 1.05), vec3(1.04, 0.86, 1.08), wave1 * wave2);
-      vec3 horrorTint = mix(vec3(0.62, 0.88, 0.80), vec3(0.76, 0.98, 0.90), wave1 * wave2);
-      gl_FragColor.rgb *= mix(dreamTint, horrorTint, clamp(uHorror, 0.0, 1.0));
-      #include <dithering_fragment>
-      `,
-    );
-  };
-
-  // 1b. Bespoke Central Mirror Ring Floor (matching \`_SF_MirrorMaze_Cover_adabf9ad.png\`)
+  // 1b. Bespoke Central Mirror Ring Floor (world-aligned seamlessly with surrounding avenues)
   const rotundaFloor = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    map: rotundaFloorTex.map,
-    bumpMap: rotundaFloorTex.bumpMap,
-    bumpScale: 0.04,
-    roughness: 0.26,
-    metalness: 0.16,
-    envMapIntensity: 1.3,
+    map: floorTextures ? null : rotundaFloorTex.map,
+    bumpMap: floorTextures ? null : rotundaFloorTex.bumpMap,
+    bumpScale: floorTextures ? 0.0 : 0.04,
+    roughness: floorTextures ? 0.56 : 0.26,
+    metalness: floorTextures ? 0.0 : 0.16,
+    envMapIntensity: floorTextures ? 0.14 : 1.3,
+  });
+  applyMap224WorldFloorShader(rotundaFloor, {
+    timeUniform,
+    horrorUniform,
+    floorTextures,
+    role: 1,
   });
 
-  // 2. Mossy Slate / Dark Cobblestone Terrace
+  // 2. Mossy Slate / Dark Jade Cobblestone Terrace & Cliff Cornice
   const mossySlate = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    map: slate.map,
-    bumpMap: slate.bumpMap,
-    bumpScale: 0.05,
-    roughness: 0.52,
-    metalness: 0.15,
-    envMapIntensity: 0.9,
+    map: floorTextures ? null : slate.map,
+    bumpMap: floorTextures ? null : slate.bumpMap,
+    bumpScale: floorTextures ? 0.0 : 0.05,
+    roughness: floorTextures ? 0.72 : 0.52,
+    metalness: floorTextures ? 0.0 : 0.15,
+    envMapIntensity: floorTextures ? 0.12 : 0.9,
+  });
+  applyMap224WorldFloorShader(mossySlate, {
+    timeUniform,
+    horrorUniform,
+    floorTextures,
+    role: 2,
   });
 
   // 3. Shrine Rose-Tinted Checkered Marble
   const shrineMarble = new THREE.MeshStandardMaterial({
     color: 0xf6c8ff,
-    map: checkered.map,
-    bumpMap: checkered.bumpMap,
-    bumpScale: 0.035,
+    map: floorTextures ? null : checkered.map,
+    bumpMap: floorTextures ? null : checkered.bumpMap,
+    bumpScale: floorTextures ? 0.0 : 0.035,
     roughness: 0.16,
     metalness: 0.25,
     emissive: new THREE.Color(0x521d6e),
     emissiveIntensity: 0.35,
     envMapIntensity: 1.5,
   });
+  applyMap224WorldFloorShader(shrineMarble, {
+    timeUniform,
+    horrorUniform,
+    floorTextures,
+    role: 3,
+  });
 
-  // 4. Ornate Gilded Brass-Gold for Baroque Mirror Frames & Scrollwork
+  // 4. Ornate Burnished 24K Antique Gold for Baroque Mirror Frames & Scrollwork (with baked BVHTree AO vertexColors)
   const gildedGold = new THREE.MeshStandardMaterial({
-    color: 0xf6de82,
+    color: 0xedd38a,
     map: baroqueGoldTex.map,
     bumpMap: baroqueGoldTex.bumpMap,
-    bumpScale: 0.018,
+    bumpScale: 0.012,
     roughnessMap: baroqueGoldTex.roughnessMap,
-    roughness: 0.25,
-    metalness: 0.78,
-    emissive: new THREE.Color(0x4a3609),
-    emissiveIntensity: 0.32,
+    vertexColors: true,
+    roughness: 0.27,
+    metalness: 0.86,
+    emissive: new THREE.Color(0x281b05),
+    emissiveIntensity: 0.14,
     envMapIntensity: 1.65,
   });
 
-  // 4a. Pure Satin-Polished 24K Golden Rose Material (matches mirror frame gold without scrollwork texture clutter)
+  // 4a. Pure Satin-Polished 24K Golden Rose Material
   const goldenRose = new THREE.MeshStandardMaterial({
-    color: 0xecc454,
+    color: 0xefd37f,
     vertexColors: true,
-    roughness: 0.22,
-    metalness: 0.76,
-    emissive: new THREE.Color(0x3d2b06),
-    emissiveIntensity: 0.24,
-    envMapIntensity: 1.75,
+    roughness: 0.24,
+    metalness: 0.84,
+    emissive: new THREE.Color(0x261a04),
+    emissiveIntensity: 0.15,
+    envMapIntensity: 1.72,
     side: THREE.DoubleSide,
   });
 
   // 4b. Shadowed Antique Olive-Gold for Back-facing Mirror Frames (matching southern mirrors in _SF_MirrorMaze_Cover)
   const antiqueGoldBack = new THREE.MeshStandardMaterial({
-    color: 0xb29e3e,
+    color: 0xb69c48,
     map: baroqueGoldTex.map,
     bumpMap: baroqueGoldTex.bumpMap,
-    bumpScale: 0.018,
+    bumpScale: 0.012,
     roughnessMap: baroqueGoldTex.roughnessMap,
-    roughness: 0.36,
-    metalness: 0.68,
-    emissive: new THREE.Color(0x2e2707),
-    emissiveIntensity: 0.28,
+    vertexColors: true,
+    roughness: 0.35,
+    metalness: 0.78,
+    emissive: new THREE.Color(0x1b1504),
+    emissiveIntensity: 0.14,
+    envMapIntensity: 1.35,
+  });
+
+  // 5. Antique Dark Bronze for Structural Supports, Moldings & Stepped Pedestals
+  const antiqueBronze = new THREE.MeshStandardMaterial({
+    color: 0x624d39,
+    vertexColors: true,
+    bumpMap: baroqueGoldTex.bumpMap,
+    bumpScale: 0.016,
+    roughness: 0.42,
+    metalness: 0.74,
     envMapIntensity: 1.25,
   });
 
-  // 5. Antique Dark Bronze for Structural Supports, Moldings & Pedestals
-  const antiqueBronze = new THREE.MeshStandardMaterial({
-    color: 0x7a5c38,
-    bumpMap: baroqueGoldTex.bumpMap,
-    bumpScale: 0.04,
-    roughness: 0.48,
-    metalness: 0.72,
-    envMapIntensity: 1.1,
-  });
-
-  // 6. Standing Baroque Mirror Glass (Front high-reflection silver-cyan surface)
+  // 6. Standing Baroque Mirror Glass (Deep Antique Silvered Mercury-Glass Surface)
   const mirrorGlass = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: mirrorTex,
-    roughness: 0.06,
-    metalness: 0.62,
-    emissive: new THREE.Color(0x55849c),
+    roughness: 0.05,
+    metalness: 0.78,
+    emissive: new THREE.Color(0x3a647a),
     emissiveMap: mirrorTex,
-    emissiveIntensity: 0.46,
-    envMapIntensity: 2.0,
+    emissiveIntensity: 0.22,
+    envMapIntensity: 2.1,
   });
 
   // Inject realistic grazing-angle nebula skylight Fresnel sheen (Dream) & spectral celadon cracks (Horror)
@@ -1622,15 +1818,17 @@ export function createLabyrinthMaterials(
     );
   };
 
-  // 6b. Mirror Backside (Dark Olive-Bronze / Charcoal Wood Backing as seen in _SF_MirrorMaze_Cover)
+  // 6b. Mirror Backside (Dark Antique Walnut-Bronze Wainscot Paneling)
   const mirrorBacking = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: mirrorBackTex,
-    roughness: 0.75,
-    metalness: 0.18,
-    emissive: new THREE.Color(0x181c09),
+    vertexColors: true,
+    roughness: 0.56,
+    metalness: 0.24,
+    emissive: new THREE.Color(0x100c08),
     emissiveMap: mirrorBackTex,
-    emissiveIntensity: 0.45,
+    emissiveIntensity: 0.16,
+    envMapIntensity: 0.9,
   });
 
   // 7. Grand Shrine Sanctuary Mirror Glass
@@ -2083,17 +2281,17 @@ export function createLabyrinthMaterials(
       // Authentic Map224 Abyssal Palette:
       // Turn off floor reflections completely in horror mode ("把地面反光关掉，因为没有光了"):
       // roughness = 1.0 (completely matte), metalness = 0.0, envMapIntensity = 0.0 (zero reflection)
-      checkeredMarble.color.setHex(0x566d66);
+      checkeredMarble.color.setHex(floorTextures ? 0xa6c4b8 : 0x566d66);
       checkeredMarble.roughness = 1.0;
       checkeredMarble.metalness = 0.0;
       checkeredMarble.envMapIntensity = 0.0;
 
-      rotundaFloor.color.setHex(0x5c756e);
+      rotundaFloor.color.setHex(floorTextures ? 0xaecbc0 : 0x5c756e);
       rotundaFloor.roughness = 1.0;
       rotundaFloor.metalness = 0.0;
       rotundaFloor.envMapIntensity = 0.0;
 
-      mossySlate.color.setHex(0x3c544c);
+      mossySlate.color.setHex(floorTextures ? 0x82a699 : 0x3c544c);
       mossySlate.roughness = 1.0;
       mossySlate.metalness = 0.0;
       mossySlate.envMapIntensity = 0.0;
@@ -2132,27 +2330,28 @@ export function createLabyrinthMaterials(
       roseCrystal.emissiveIntensity = 0.65;
     } else {
       checkeredMarble.color.setHex(0xffffff);
-      checkeredMarble.roughness = 0.24;
-      checkeredMarble.metalness = 0.18;
-      checkeredMarble.envMapIntensity = 1.35;
+      checkeredMarble.roughness = floorTextures ? 0.52 : 0.24;
+      checkeredMarble.metalness = floorTextures ? 0.0 : 0.18;
+      checkeredMarble.envMapIntensity = floorTextures ? 0.16 : 1.35;
 
       rotundaFloor.color.setHex(0xffffff);
-      rotundaFloor.roughness = 0.26;
-      rotundaFloor.metalness = 0.16;
-      rotundaFloor.envMapIntensity = 1.3;
+      rotundaFloor.roughness = floorTextures ? 0.56 : 0.26;
+      rotundaFloor.metalness = floorTextures ? 0.0 : 0.16;
+      rotundaFloor.envMapIntensity = floorTextures ? 0.14 : 1.3;
 
       mossySlate.color.setHex(0xffffff);
-      mossySlate.roughness = 0.52;
-      mossySlate.metalness = 0.15;
-      mossySlate.envMapIntensity = 0.9;
+      mossySlate.roughness = floorTextures ? 0.72 : 0.52;
+      mossySlate.metalness = floorTextures ? 0.0 : 0.15;
+      mossySlate.envMapIntensity = floorTextures ? 0.12 : 0.9;
 
-      gildedGold.color.setHex(0xf6de82);
-      gildedGold.emissive.setHex(0x4a3609);
-      gildedGold.emissiveIntensity = 0.32;
-      goldenRose.color.setHex(0xecc454);
-      goldenRose.emissive.setHex(0x3d2b06);
-      mirrorGlass.emissive.setHex(0x55849c);
-      mirrorGlass.emissiveIntensity = 0.46;
+      gildedGold.color.setHex(0xedd38a);
+      gildedGold.emissive.setHex(0x281b05);
+      gildedGold.emissiveIntensity = 0.14;
+      goldenRose.color.setHex(0xefd37f);
+      goldenRose.emissive.setHex(0x261a04);
+      goldenRose.emissiveIntensity = 0.15;
+      mirrorGlass.emissive.setHex(0x3a647a);
+      mirrorGlass.emissiveIntensity = 0.22;
       shrineMarble.color.setHex(0xf6c8ff);
       shrineMarble.roughness = 0.16;
       shrineMarble.metalness = 0.25;
