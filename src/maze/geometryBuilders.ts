@@ -29,6 +29,7 @@ import {
   MAZE_EVENTS,
   CANDLE_COORDS,
   CROSS_COORDS,
+  GREEN_CANDLE_COORDS,
   getTileElevation,
   tileToWorld,
   isWalkableTile,
@@ -77,6 +78,8 @@ export interface OrnateMirrorGlbGeometries {
   backingGeo: THREE.BufferGeometry;
   pedestalGeo: THREE.BufferGeometry;
   roseGeo: THREE.BufferGeometry;
+  roseCrownY: number;
+  isHeroVariant?: boolean;
   frameMat?: THREE.MeshStandardMaterial;
   frameBackMat?: THREE.MeshStandardMaterial;
   backingMat?: THREE.MeshStandardMaterial;
@@ -97,13 +100,63 @@ export interface CathedralWindowGlbGeometries {
 
 export interface FloorKitGlbGeometries {
   slabGeo: THREE.BufferGeometry;
+  stoneBedGeo: THREE.BufferGeometry;
   cliffGeo: THREE.BufferGeometry;
   rubbleGeo: THREE.BufferGeometry;
+  rotundaCobbleGeo: THREE.BufferGeometry;
+  rotundaCrustGeo: THREE.BufferGeometry;
+  brokenCrustQuads: [
+    THREE.BufferGeometry,
+    THREE.BufferGeometry,
+    THREE.BufferGeometry,
+    THREE.BufferGeometry,
+  ];
+  brokenCrustRotundaLocal: THREE.BufferGeometry;
+  brokenTileKeys: Set<string>;
+  pureCobbleTileKeys: Set<string>;
+}
+
+export interface EnvPropsGlbGeometries {
+  crossTallGeo: THREE.BufferGeometry;
+  crossWeatheredGeo: THREE.BufferGeometry;
+  crossCandledBodyGeo: THREE.BufferGeometry;
+  crossCandledWaxGeo: THREE.BufferGeometry;
+  crossCandledFlameGeo: THREE.BufferGeometry;
+  ritualStandGeo: THREE.BufferGeometry;
+  ritualWaxGeo: THREE.BufferGeometry;
+  ritualFlameGeo: THREE.BufferGeometry;
+  altarStandGeo: THREE.BufferGeometry;
+  altarWaxGeo: THREE.BufferGeometry;
+  altarFlameGeo: THREE.BufferGeometry;
+  stubbyBaseGeo: THREE.BufferGeometry;
+  stubbyWaxGeo: THREE.BufferGeometry;
+  stubbyFlameGeo: THREE.BufferGeometry;
+  crossMat?: THREE.MeshStandardMaterial;
+  bronzeMat?: THREE.MeshStandardMaterial;
+  crimsonWaxMat?: THREE.MeshStandardMaterial;
+  stubbyWaxMat?: THREE.MeshStandardMaterial;
 }
 
 const ORNATE_MIRROR_GLB_URL = "/assets/models/baroque_mirror.glb";
+const HERO_MIRROR_GLB_URL = "/assets/models/baroque_mirror_hero.glb";
+const MIRROR_GLB_ROSE_CROWN_Y = 2.55;
+const HERO_MIRROR_GLB_ROSE_CROWN_Y = 2.75;
 const CATHEDRAL_WINDOW_GLB_URL = "/assets/models/fleta_stained_glass_window.glb";
+const HARPAE_WINDOW_GLB_URL = "/assets/models/harpae_stained_glass_window.glb";
 const FLOOR_KIT_GLB_URL = "/assets/models/floor_kit.glb";
+const ENV_PROPS_GLB_URL = "/assets/models/env_props.glb";
+
+function ensureWhiteVertexColor(
+  geo: THREE.BufferGeometry,
+): THREE.BufferGeometry {
+  if (!geo.attributes.color) {
+    const count = geo.attributes.position.count;
+    const rgb = new Float32Array(count * 3);
+    rgb.fill(1.0);
+    geo.setAttribute("color", new THREE.BufferAttribute(rgb, 3));
+  }
+  return geo;
+}
 
 function normalizeGeometryRgbColorAttribute(
   geo: THREE.BufferGeometry,
@@ -184,17 +237,26 @@ function cloneBakedPbrMaterial(
   return mat;
 }
 
-/**
- * Loads the sculpted Pocket Mirror Baroque mirror asset pack exported from Blender 5.3
- * (`/assets/models/baroque_mirror.glb`), including Cycles-baked PBR textures
- * (`BaseColor`, `Roughness/Metallic`, `Normal`) and geometries.
- */
-export async function loadOrnateMirrorGlbGeometries(): Promise<OrnateMirrorGlbGeometries | null> {
+interface MirrorGlbMaterialTuning {
+  envFrame: number;
+  envBack: number;
+  envBacking: number;
+  envPedestal: number;
+  envRose: number;
+  normalScale: number;
+  aoMapIntensity?: number;
+  backHex: number;
+  roseCrownY: number;
+  isHeroVariant: boolean;
+}
+
+async function loadMirrorGlbPack(
+  url: string,
+  tuning: MirrorGlbMaterialTuning,
+): Promise<OrnateMirrorGlbGeometries | null> {
   try {
     const loader = new GLTFLoader();
-    const gltf = await loader.loadAsync(
-      resolveRuntimeAssetUrl(ORNATE_MIRROR_GLB_URL),
-    );
+    const gltf = await loader.loadAsync(resolveRuntimeAssetUrl(url));
     const byName = new Map<
       string,
       { geo: THREE.BufferGeometry; mat: THREE.Material | THREE.Material[] }
@@ -227,15 +289,41 @@ export async function loadOrnateMirrorGlbGeometries(): Promise<OrnateMirrorGlbGe
       return null;
     }
 
-    const frameMat = cloneBakedPbrMaterial(frameEntry.mat, 1.08, 0.9);
+    const frameMat = cloneBakedPbrMaterial(
+      frameEntry.mat,
+      tuning.envFrame,
+      tuning.normalScale,
+    );
+    if (frameMat?.aoMap && tuning.aoMapIntensity !== undefined) {
+      frameMat.aoMapIntensity = tuning.aoMapIntensity;
+    }
     const frameBackMat = frameMat ? frameMat.clone() : undefined;
     if (frameBackMat) {
-      frameBackMat.color.setHex(0xb8ad92);
-      frameBackMat.envMapIntensity = 0.85;
+      frameBackMat.color.setHex(tuning.backHex);
+      frameBackMat.envMapIntensity = tuning.envBack;
     }
-    const backingMat = cloneBakedPbrMaterial(backingEntry.mat, 0.65, 0.85);
-    const pedestalMat = cloneBakedPbrMaterial(pedestalEntry.mat, 0.85, 0.75);
-    const roseMat = cloneBakedPbrMaterial(roseEntry.mat, 1.15, 0.85, true);
+    const backingMat = cloneBakedPbrMaterial(
+      backingEntry.mat,
+      tuning.envBacking,
+      tuning.normalScale,
+    );
+    const pedestalMat = cloneBakedPbrMaterial(
+      pedestalEntry.mat,
+      tuning.envPedestal,
+      tuning.normalScale,
+    );
+    if (pedestalMat?.aoMap && tuning.aoMapIntensity !== undefined) {
+      pedestalMat.aoMapIntensity = tuning.aoMapIntensity;
+    }
+    const roseMat = cloneBakedPbrMaterial(
+      roseEntry.mat,
+      tuning.envRose,
+      tuning.normalScale,
+      true,
+    );
+    if (roseMat?.aoMap && tuning.aoMapIntensity !== undefined) {
+      roseMat.aoMapIntensity = tuning.aoMapIntensity;
+    }
 
     const keepTextures = new Set<THREE.Texture>();
     collectMaterialTextures(frameMat, keepTextures);
@@ -250,6 +338,8 @@ export async function loadOrnateMirrorGlbGeometries(): Promise<OrnateMirrorGlbGe
       backingGeo: backingEntry.geo,
       pedestalGeo: pedestalEntry.geo,
       roseGeo: roseEntry.geo,
+      roseCrownY: tuning.roseCrownY,
+      isHeroVariant: tuning.isHeroVariant,
       frameMat,
       frameBackMat,
       backingMat,
@@ -259,6 +349,43 @@ export async function loadOrnateMirrorGlbGeometries(): Promise<OrnateMirrorGlbGe
   } catch {
     return null;
   }
+}
+
+/**
+ * Loads the pure 24K forged gold Baroque mirror asset pack (`/assets/models/baroque_mirror.glb`)
+ * for maze corridor mirrors and mixed floating sky mirrors.
+ */
+export function loadOrnateMirrorGlbGeometries(): Promise<OrnateMirrorGlbGeometries | null> {
+  return loadMirrorGlbPack(ORNATE_MIRROR_GLB_URL, {
+    envFrame: 1.65,
+    envBack: 1.25,
+    envBacking: 1.1,
+    envPedestal: 1.48,
+    envRose: 1.72,
+    normalScale: 0.85,
+    aoMapIntensity: 0.72,
+    backHex: 0xdcc27a,
+    roseCrownY: MIRROR_GLB_ROSE_CROWN_Y,
+    isHeroVariant: false,
+  });
+}
+
+/**
+ * Loads the pearl-and-ruby royal spire Baroque mirror asset pack (`/assets/models/baroque_mirror_hero.glb`)
+ * for the spawn Central Rotunda, Grand Rose Sanctuary throne altar, and mixed floating sky mirrors.
+ */
+export function loadHeroMirrorGlbGeometries(): Promise<OrnateMirrorGlbGeometries | null> {
+  return loadMirrorGlbPack(HERO_MIRROR_GLB_URL, {
+    envFrame: 1.08,
+    envBack: 0.85,
+    envBacking: 0.65,
+    envPedestal: 0.85,
+    envRose: 1.15,
+    normalScale: 0.9,
+    backHex: 0xb8ad92,
+    roseCrownY: HERO_MIRROR_GLB_ROSE_CROWN_Y,
+    isHeroVariant: true,
+  });
 }
 
 export function disposeOrnateMirrorGlbGeometries(
@@ -289,15 +416,15 @@ export function disposeOrnateMirrorGlbGeometries(
 }
 
 /**
- * Loads the 836-shard leaded Fleta / Egliette Gothic cathedral stained-glass window GLB
- * (`/assets/models/fleta_stained_glass_window.glb`), preserving baked marbled glass, normal, and stone maps.
+ * Loads a leaded Gothic cathedral stained-glass window GLB pack,
+ * preserving baked marbled glass, normal, and stone maps.
  */
-export async function loadCathedralWindowGlbGeometries(): Promise<CathedralWindowGlbGeometries | null> {
+async function loadCathedralWindowGlbPack(
+  url: string,
+): Promise<CathedralWindowGlbGeometries | null> {
   try {
     const loader = new GLTFLoader();
-    const gltf = await loader.loadAsync(
-      resolveRuntimeAssetUrl(CATHEDRAL_WINDOW_GLB_URL),
-    );
+    const gltf = await loader.loadAsync(resolveRuntimeAssetUrl(url));
     const byName = new Map<
       string,
       { geo: THREE.BufferGeometry; mat: THREE.Material | THREE.Material[] }
@@ -369,6 +496,18 @@ export async function loadCathedralWindowGlbGeometries(): Promise<CathedralWindo
   }
 }
 
+export function loadCathedralWindowGlbGeometries(): Promise<CathedralWindowGlbGeometries | null> {
+  return loadCathedralWindowGlbPack(CATHEDRAL_WINDOW_GLB_URL);
+}
+
+/**
+ * Loads the 598-shard leaded Harpae Gothic cathedral stained-glass window GLB
+ * (`/assets/models/harpae_stained_glass_window.glb`), matching the Fleta window casing contract.
+ */
+export function loadHarpaeWindowGlbGeometries(): Promise<CathedralWindowGlbGeometries | null> {
+  return loadCathedralWindowGlbPack(HARPAE_WINDOW_GLB_URL);
+}
+
 export function disposeCathedralWindowGlbGeometries(
   assets: CathedralWindowGlbGeometries | null | undefined,
   disposeMaterials = false,
@@ -403,28 +542,93 @@ export async function loadFloorKitGlbGeometries(): Promise<FloorKitGlbGeometries
     const loader = new GLTFLoader();
     const gltf = await loader.loadAsync(resolveRuntimeAssetUrl(FLOOR_KIT_GLB_URL));
     const byName = new Map<string, THREE.BufferGeometry>();
+    let brokenTilesRaw: string | undefined;
+    let pureCobbleTilesRaw: string | undefined;
+
     gltf.scene.traverse((obj) => {
+      if (obj.name === "FloorTileSlab") {
+        if (typeof obj.userData?.brokenTiles === "string") {
+          brokenTilesRaw = obj.userData.brokenTiles;
+        }
+        if (typeof obj.userData?.pureCobbleTiles === "string") {
+          pureCobbleTilesRaw = obj.userData.pureCobbleTiles;
+        }
+      }
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh && mesh.geometry) {
+        if (!brokenTilesRaw && typeof mesh.userData?.brokenTiles === "string") {
+          brokenTilesRaw = mesh.userData.brokenTiles;
+        }
+        if (!pureCobbleTilesRaw && typeof mesh.userData?.pureCobbleTiles === "string") {
+          pureCobbleTilesRaw = mesh.userData.pureCobbleTiles;
+        }
         byName.set(
           obj.name,
-          normalizeGeometryRgbColorAttribute(mesh.geometry.clone()),
+          ensureWhiteVertexColor(
+            normalizeGeometryRgbColorAttribute(mesh.geometry.clone()),
+          ),
         );
       }
     });
 
     const slabGeo = byName.get("FloorTileSlab");
+    const stoneBedGeo = byName.get("StoneFoundationSlab");
     const cliffGeo = byName.get("CliffEdgeCornice");
     const rubbleGeo = byName.get("RubbleCluster");
+    const rotundaCobbleGeo = byName.get("RotundaCobbleBase");
+    const rotundaCrustGeo = byName.get("RotundaMarbleCrust");
+    const bq0 = byName.get("BrokenCrust_Q0");
+    const bq1 = byName.get("BrokenCrust_Q1");
+    const bq2 = byName.get("BrokenCrust_Q2");
+    const bq3 = byName.get("BrokenCrust_Q3");
+    const bRotLocal = byName.get("BrokenCrust_RotundaLocal");
 
-    if (!slabGeo || !cliffGeo || !rubbleGeo) {
+    if (
+      !slabGeo ||
+      !stoneBedGeo ||
+      !cliffGeo ||
+      !rubbleGeo ||
+      !rotundaCobbleGeo ||
+      !rotundaCrustGeo ||
+      !bq0 ||
+      !bq1 ||
+      !bq2 ||
+      !bq3 ||
+      !bRotLocal
+    ) {
       for (const g of byName.values()) g.dispose();
       disposeGlbSceneResources(gltf.scene);
       return null;
     }
 
+    const brokenTileKeys = new Set<string>();
+    if (brokenTilesRaw) {
+      const parsed = JSON.parse(brokenTilesRaw) as [number, number][];
+      for (const [tx, ty] of parsed) {
+        brokenTileKeys.add(`${tx},${ty}`);
+      }
+    }
+    const pureCobbleTileKeys = new Set<string>();
+    if (pureCobbleTilesRaw) {
+      const parsed = JSON.parse(pureCobbleTilesRaw) as [number, number][];
+      for (const [tx, ty] of parsed) {
+        pureCobbleTileKeys.add(`${tx},${ty}`);
+      }
+    }
+
     disposeGlbSceneResources(gltf.scene);
-    return { slabGeo, cliffGeo, rubbleGeo };
+    return {
+      slabGeo,
+      stoneBedGeo,
+      cliffGeo,
+      rubbleGeo,
+      rotundaCobbleGeo,
+      rotundaCrustGeo,
+      brokenCrustQuads: [bq0, bq1, bq2, bq3],
+      brokenCrustRotundaLocal: bRotLocal,
+      brokenTileKeys,
+      pureCobbleTileKeys,
+    };
   } catch {
     return null;
   }
@@ -435,8 +639,190 @@ export function disposeFloorKitGlbGeometries(
 ): void {
   if (!assets) return;
   assets.slabGeo.dispose();
+  assets.stoneBedGeo.dispose();
   assets.cliffGeo.dispose();
   assets.rubbleGeo.dispose();
+  assets.rotundaCobbleGeo.dispose();
+  assets.rotundaCrustGeo.dispose();
+  for (const q of assets.brokenCrustQuads) {
+    q.dispose();
+  }
+  assets.brokenCrustRotundaLocal.dispose();
+}
+
+/**
+ * Loads the Blender-sculpted Pocket Mirror Map224 graveyard crosses and ritual/stubby
+ * candle props kit (`/assets/models/env_props.glb`), preserving Cycles-baked PBR maps.
+ */
+export async function loadEnvPropsGlbGeometries(): Promise<EnvPropsGlbGeometries | null> {
+  try {
+    const loader = new GLTFLoader();
+    const gltf = await loader.loadAsync(resolveRuntimeAssetUrl(ENV_PROPS_GLB_URL));
+    const byName = new Map<
+      string,
+      { geo: THREE.BufferGeometry; mat: THREE.Material | THREE.Material[] }
+    >();
+    gltf.scene.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh && mesh.geometry) {
+        byName.set(obj.name, {
+          geo: normalizeGeometryRgbColorAttribute(mesh.geometry.clone()),
+          mat: mesh.material,
+        });
+      }
+    });
+
+    const reqNames = [
+      "GraveCrossTall",
+      "GraveCrossWeathered",
+      "GraveCrossCandledBody",
+      "GraveCrossCandledWax",
+      "GraveCrossCandledFlame",
+      "RitualCandleStand",
+      "RitualCandleWax",
+      "RitualCandleFlame",
+      "AltarCandelabraStand",
+      "AltarCandelabraWax",
+      "AltarCandelabraFlame",
+      "StubbyCandleBase",
+      "StubbyCandleWax",
+      "StubbyCandleFlame",
+    ] as const;
+
+    for (const name of reqNames) {
+      if (!byName.has(name)) {
+        for (const e of byName.values()) e.geo.dispose();
+        disposeGlbSceneResources(gltf.scene);
+        return null;
+      }
+    }
+
+    const crossMat = cloneBakedPbrMaterial(
+      byName.get("GraveCrossTall")!.mat,
+      0.55,
+      0.85,
+    );
+    if (crossMat) {
+      crossMat.emissive.setHex(0x182624);
+      crossMat.emissiveIntensity = 0.18;
+      if (crossMat.map && !crossMat.emissiveMap) {
+        crossMat.emissiveMap = crossMat.map;
+      }
+      crossMat.needsUpdate = true;
+    }
+    const bronzeMat = cloneBakedPbrMaterial(
+      byName.get("RitualCandleStand")!.mat,
+      0.95,
+      0.75,
+    );
+    const crimsonWaxMat = cloneBakedPbrMaterial(
+      byName.get("RitualCandleWax")!.mat,
+      0.42,
+      0.65,
+    );
+    if (crimsonWaxMat) {
+      crimsonWaxMat.emissive.setHex(0x6b1410);
+      crimsonWaxMat.emissiveIntensity = 0.42;
+      if (crimsonWaxMat.map && !crimsonWaxMat.emissiveMap) {
+        crimsonWaxMat.emissiveMap = crimsonWaxMat.map;
+      }
+      crimsonWaxMat.needsUpdate = true;
+    }
+    const stubbyWaxMat = cloneBakedPbrMaterial(
+      byName.get("StubbyCandleWax")!.mat,
+      0.32,
+      0.65,
+    );
+    if (stubbyWaxMat) {
+      stubbyWaxMat.emissive.setHex(0x3a4a3f);
+      stubbyWaxMat.emissiveIntensity = 0.34;
+      if (stubbyWaxMat.map && !stubbyWaxMat.emissiveMap) {
+        stubbyWaxMat.emissiveMap = stubbyWaxMat.map;
+      }
+      stubbyWaxMat.needsUpdate = true;
+    }
+
+    const keepTextures = new Set<THREE.Texture>();
+    collectMaterialTextures(crossMat, keepTextures);
+    collectMaterialTextures(bronzeMat, keepTextures);
+    collectMaterialTextures(crimsonWaxMat, keepTextures);
+    collectMaterialTextures(stubbyWaxMat, keepTextures);
+    disposeGlbSceneResources(gltf.scene, keepTextures);
+
+    const crossCandledFlameGeo = byName.get("GraveCrossCandledFlame")!.geo;
+    const ritualFlameGeo = byName.get("RitualCandleFlame")!.geo;
+    const altarFlameGeo = byName.get("AltarCandelabraFlame")!.geo;
+    const stubbyFlameGeo = byName.get("StubbyCandleFlame")!.geo;
+
+    // Supply flame core-to-tip vertex colors so `materials.candleFlame` (`vertexColors: true`)
+    // shades all warm flames cleanly while `greenCandleFlame` / `sanctuaryCandleFlame` stay uniform.
+    for (const fGeo of [
+      crossCandledFlameGeo,
+      ritualFlameGeo,
+      altarFlameGeo,
+      stubbyFlameGeo,
+    ]) {
+      tintGeometryVertices(fGeo, 1.38, 1.32, 1.05, 1.05, 0.58, 0.18);
+    }
+
+    return {
+      crossTallGeo: byName.get("GraveCrossTall")!.geo,
+      crossWeatheredGeo: byName.get("GraveCrossWeathered")!.geo,
+      crossCandledBodyGeo: byName.get("GraveCrossCandledBody")!.geo,
+      crossCandledWaxGeo: byName.get("GraveCrossCandledWax")!.geo,
+      crossCandledFlameGeo,
+      ritualStandGeo: byName.get("RitualCandleStand")!.geo,
+      ritualWaxGeo: byName.get("RitualCandleWax")!.geo,
+      ritualFlameGeo,
+      altarStandGeo: byName.get("AltarCandelabraStand")!.geo,
+      altarWaxGeo: byName.get("AltarCandelabraWax")!.geo,
+      altarFlameGeo,
+      stubbyBaseGeo: byName.get("StubbyCandleBase")!.geo,
+      stubbyWaxGeo: byName.get("StubbyCandleWax")!.geo,
+      stubbyFlameGeo,
+      crossMat,
+      bronzeMat,
+      crimsonWaxMat,
+      stubbyWaxMat,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function disposeEnvPropsGlbGeometries(
+  assets: EnvPropsGlbGeometries | null | undefined,
+  disposeMaterials = false,
+): void {
+  if (!assets) return;
+  assets.crossTallGeo.dispose();
+  assets.crossWeatheredGeo.dispose();
+  assets.crossCandledBodyGeo.dispose();
+  assets.crossCandledWaxGeo.dispose();
+  assets.crossCandledFlameGeo.dispose();
+  assets.ritualStandGeo.dispose();
+  assets.ritualWaxGeo.dispose();
+  assets.ritualFlameGeo.dispose();
+  assets.altarStandGeo.dispose();
+  assets.altarWaxGeo.dispose();
+  assets.altarFlameGeo.dispose();
+  assets.stubbyBaseGeo.dispose();
+  assets.stubbyWaxGeo.dispose();
+  assets.stubbyFlameGeo.dispose();
+  if (disposeMaterials) {
+    const texSet = new Set<THREE.Texture>();
+    const mats = [
+      assets.crossMat,
+      assets.bronzeMat,
+      assets.crimsonWaxMat,
+      assets.stubbyWaxMat,
+    ];
+    for (const m of mats) {
+      collectMaterialTextures(m, texSet);
+      m?.dispose();
+    }
+    for (const t of texSet) t.dispose();
+  }
 }
 
 /**
@@ -1735,6 +2121,7 @@ function buildGrandRoseSanctuary(
   materials: LabyrinthMaterials,
   geometriesToDispose: THREE.BufferGeometry[],
   ornateMirrorAssets?: OrnateMirrorGlbGeometries | null,
+  envPropsAssets?: EnvPropsGlbGeometries | null,
 ): THREE.Group {
   const group = new THREE.Group();
   const { x: gx, y: gy } = LANDMARKS.sanctuaryAltar.grid;
@@ -1772,7 +2159,7 @@ function buildGrandRoseSanctuary(
     g.scale(w / 1.92, h / 2.85, dScale);
     return g;
   };
-  const crownRatio = ornateMirrorAssets ? 2.75 / 2.85 : 1.0;
+  const crownRatio = ornateMirrorAssets ? ornateMirrorAssets.roseCrownY / 2.85 : 1.0;
 
   const mainFrameGeo = ornateMirrorAssets
     ? scaleMirrorPart(ornateMirrorAssets.frameGeo, 3.5, 6.4, 1.45)
@@ -1943,13 +2330,28 @@ function buildGrandRoseSanctuary(
     }
   }
 
-  // 7. Symmetrical Gothic Altar Candelabras flanking the Sanctuary Dais & Steps (zero mirror clipping)
-  const sanctCandle = createGothicCandleGeometries(false);
+  // 7. Symmetrical Gothic Altar Candelabras + Perimeter Rose-Crimson Ritual Ring & Green Stubbies
+  const fallbackSanctCandle = envPropsAssets
+    ? null
+    : createGothicCandleGeometries(false);
+  const altarStandGeo = envPropsAssets
+    ? envPropsAssets.altarStandGeo
+    : fallbackSanctCandle!.standGeo;
+  const altarWaxGeo = envPropsAssets
+    ? envPropsAssets.altarWaxGeo
+    : fallbackSanctCandle!.waxGeo;
+  const altarFlameGeo = envPropsAssets
+    ? envPropsAssets.altarFlameGeo
+    : fallbackSanctCandle!.flameGeo;
+  const altarStandMat = envPropsAssets?.bronzeMat ?? materials.gildedGold;
+  const altarWaxMat = envPropsAssets?.crimsonWaxMat ?? materials.candleWax;
+  const altarFlameY = envPropsAssets ? 1.365 : fallbackSanctCandle!.flameCenterY;
+
   const sanctCandleCoords: [number, number, number, number][] = [
     [-1.35, 0.72, -2.25, 1.05], // Upper octagonal dais left of Sovereign Throne
     [1.35, 0.72, -2.25, 1.05], // Upper octagonal dais right of Sovereign Throne
-    [-1.85, 0.36, -0.45, 0.96], // Lower octagonal dais step left
-    [1.85, 0.36, -0.45, 0.96], // Lower octagonal dais step right
+    [-1.85, 0.72, -0.45, 0.96], // Front-left dais2 corner (flush at y = 0.72)
+    [1.85, 0.72, -0.45, 0.96], // Front-right dais2 corner (flush at y = 0.72)
     [-1.25, 0.0, 1.45, 0.92], // Crimson carpet threshold left
     [1.25, 0.0, 1.45, 0.92], // Crimson carpet threshold right
   ];
@@ -1957,14 +2359,93 @@ function buildGrandRoseSanctuary(
     const cg = new THREE.Group();
     cg.position.set(cx, cy, cz);
     cg.scale.setScalar(sc);
-    cg.add(new THREE.Mesh(sanctCandle.standGeo, materials.gildedGold));
-    cg.add(new THREE.Mesh(sanctCandle.waxGeo, materials.candleWax));
-    cg.add(new THREE.Mesh(sanctCandle.flameGeo, materials.candleFlame));
+    cg.add(new THREE.Mesh(altarStandGeo, altarStandMat));
+    cg.add(new THREE.Mesh(altarWaxGeo, altarWaxMat));
+    cg.add(new THREE.Mesh(altarFlameGeo, materials.candleFlame));
     const halo = new THREE.Sprite(materials.candleHaloSprite);
-    halo.position.set(0, sanctCandle.flameCenterY, 0);
+    halo.position.set(0, altarFlameY, 0);
     halo.scale.set(0.85, 0.85, 1.0);
     cg.add(halo);
     group.add(cg);
+  }
+
+  // Rose Sanctuary outer perimeter ritual tapers & front-left green stubbies (map224_base.png)
+  if (envPropsAssets) {
+    const ringCoords: [number, number, number, number][] = [];
+    const ringCount = 20;
+    for (let i = 0; i < ringCount; i++) {
+      const ang = (i / ringCount) * Math.PI * 2;
+      const rx = Math.sin(ang) * 3.26;
+      const rz = -1.5 + Math.cos(ang) * 3.26;
+      // Keep front carpet entrance and north cathedral exit archway 100% clear
+      if (rz > 0.75 && Math.abs(rx) < 1.25) continue;
+      if (rz < -4.0 && Math.abs(rx) < 1.35) continue;
+      const sc = 0.78 + ((i * 7) % 5) * 0.085;
+      ringCoords.push([rx, 0.36, rz, sc]);
+    }
+    // Flanking south approach steps (outside carpet runner)
+    ringCoords.push(
+      [-1.18, 0.0, 2.25, 0.88],
+      [1.18, 0.0, 2.25, 0.92],
+      [-1.28, 0.0, 3.05, 0.76],
+      [1.28, 0.0, 3.05, 0.80],
+    );
+    for (let i = 0; i < ringCoords.length; i++) {
+      const [cx, cy, cz, sc] = ringCoords[i];
+      const cg = new THREE.Group();
+      cg.position.set(cx, cy, cz);
+      cg.rotation.y = (i * 1.1) % (Math.PI * 2);
+      cg.scale.setScalar(sc);
+      cg.add(new THREE.Mesh(envPropsAssets.ritualStandGeo, altarStandMat));
+      cg.add(
+        new THREE.Mesh(
+          envPropsAssets.ritualWaxGeo,
+          materials.sanctuaryCandleWax,
+        ),
+      );
+      cg.add(
+        new THREE.Mesh(
+          envPropsAssets.ritualFlameGeo,
+          materials.sanctuaryCandleFlame,
+        ),
+      );
+      if (i % 2 === 0) {
+        const halo = new THREE.Sprite(materials.candleHaloSprite);
+        halo.position.set(0, 0.77, 0);
+        halo.scale.set(0.72, 0.72, 1.0);
+        cg.add(halo);
+      }
+      group.add(cg);
+    }
+
+    // Twin green-flame stubby ground candle clusters flush on front-left dais2 top (y = 0.72)
+    for (const [gx2, gy2, gz2, gsc] of [
+      [-1.38, 0.72, -0.08, 1.02],
+      [-1.68, 0.72, 0.16, 0.88],
+    ] as [number, number, number, number][]) {
+      const gg = new THREE.Group();
+      gg.position.set(gx2, gy2, gz2);
+      gg.rotation.y = gx2 * 1.4;
+      gg.scale.setScalar(gsc);
+      gg.add(new THREE.Mesh(envPropsAssets.stubbyBaseGeo, altarStandMat));
+      gg.add(
+        new THREE.Mesh(
+          envPropsAssets.stubbyWaxGeo,
+          envPropsAssets.stubbyWaxMat ?? materials.candleWax,
+        ),
+      );
+      gg.add(
+        new THREE.Mesh(
+          envPropsAssets.stubbyFlameGeo,
+          materials.greenCandleFlame,
+        ),
+      );
+      const gHalo = new THREE.Sprite(materials.greenCandleHaloSprite);
+      gHalo.position.set(0, 0.33, 0);
+      gHalo.scale.set(0.68, 0.68, 1.0);
+      gg.add(gHalo);
+      group.add(gg);
+    }
   }
 
   const tempGeos = [
@@ -1982,9 +2463,13 @@ function buildGrandRoseSanctuary(
     throneSeatGeo,
     throneBackGeo,
     spireGeo,
-    sanctCandle.standGeo,
-    sanctCandle.waxGeo,
-    sanctCandle.flameGeo,
+    ...(fallbackSanctCandle
+      ? [
+          fallbackSanctCandle.standGeo,
+          fallbackSanctCandle.waxGeo,
+          fallbackSanctCandle.flameGeo,
+        ]
+      : []),
   ];
   mergeStaticGroupByMaterial(group, geometriesToDispose);
   tempGeos.forEach((g) => g.dispose());
@@ -2189,6 +2674,8 @@ function buildCentralMirrorRotunda(
   geometriesToDispose: THREE.BufferGeometry[],
   isSoftwareGl: boolean,
   ornateMirrorAssets?: OrnateMirrorGlbGeometries | null,
+  envPropsAssets?: EnvPropsGlbGeometries | null,
+  floorKitAssets?: FloorKitGlbGeometries | null,
 ): {
   rotundaGroup: THREE.Group;
   rotundaCardinalMirrorsGroup: THREE.Group;
@@ -2214,36 +2701,58 @@ function buildCentralMirrorRotunda(
   );
   baseCylGeo.translate(0, -0.9, 0);
 
-  const floorDiskGeo = new THREE.CylinderGeometry(
-    outerRadius,
-    outerRadius,
-    0.26,
-    24,
-  );
-  floorDiskGeo.translate(0, 0.05, 0);
-
-  // Remap top-cap UVs so the 1024x1024 `rotundaFloor` texture maps 1:1 planar from [-outerRadius, +outerRadius]
-  const posAttr = floorDiskGeo.attributes.position;
-  const normAttr = floorDiskGeo.attributes.normal;
-  const uvAttr = floorDiskGeo.attributes.uv;
-  for (let i = 0; i < posAttr.count; i++) {
-    if (normAttr.getY(i) > 0.5) {
-      const px = posAttr.getX(i);
-      const pz = posAttr.getZ(i);
-      uvAttr.setXY(
-        i,
-        px / (outerRadius * 2) + 0.5,
-        1.0 - (pz / (outerRadius * 2) + 0.5),
-      );
-    }
-  }
-  uvAttr.needsUpdate = true;
-
   group.add(new THREE.Mesh(baseCylGeo, materials.gothicMasonry));
 
-  const floorMesh = new THREE.Mesh(floorDiskGeo, materials.rotundaFloor);
-  floorMesh.receiveShadow = true;
-  group.add(floorMesh);
+  let fallbackFloorDiskGeo: THREE.BufferGeometry | null = null;
+  if (floorKitAssets) {
+    const rotCobbleMesh = new THREE.Mesh(
+      floorKitAssets.rotundaCobbleGeo,
+      materials.mossySlate,
+    );
+    rotCobbleMesh.receiveShadow = true;
+    group.add(rotCobbleMesh);
+
+    const rotCrustMesh = new THREE.Mesh(
+      floorKitAssets.rotundaCrustGeo,
+      materials.rotundaFloor,
+    );
+    rotCrustMesh.castShadow = true;
+    rotCrustMesh.receiveShadow = true;
+    group.add(rotCrustMesh);
+  } else {
+    fallbackFloorDiskGeo = new THREE.CylinderGeometry(
+      outerRadius,
+      outerRadius,
+      0.26,
+      24,
+    );
+    fallbackFloorDiskGeo.translate(0, 0.05, 0);
+
+    // Remap top-cap UVs so the 1024x1024 `rotundaFloor` texture maps 1:1 planar from [-outerRadius, +outerRadius]
+    const posAttr = fallbackFloorDiskGeo.attributes.position;
+    const normAttr = fallbackFloorDiskGeo.attributes.normal;
+    const uvAttr = fallbackFloorDiskGeo.attributes.uv;
+    for (let i = 0; i < posAttr.count; i++) {
+      if (normAttr.getY(i) > 0.5) {
+        const px = posAttr.getX(i);
+        const pz = posAttr.getZ(i);
+        uvAttr.setXY(
+          i,
+          px / (outerRadius * 2) + 0.5,
+          1.0 - (pz / (outerRadius * 2) + 0.5),
+        );
+      }
+    }
+    uvAttr.needsUpdate = true;
+    ensureWhiteVertexColor(fallbackFloorDiskGeo);
+
+    const floorMesh = new THREE.Mesh(
+      fallbackFloorDiskGeo,
+      materials.rotundaFloor,
+    );
+    floorMesh.receiveShadow = true;
+    group.add(floorMesh);
+  }
 
   // 2. Ring of 8 High-Poly Sculpted Baroque / Rococo Standing Mirrors facing INWARD
   //    Each mirror in this central circle has its own real-time planar reflection target!
@@ -2291,7 +2800,12 @@ function buildCentralMirrorRotunda(
   for (let idx = 0; idx < CENTRAL_ROTUNDA_MIRROR_SPECS.length; idx++) {
     const m = CENTRAL_ROTUNDA_MIRROR_SPECS[idx];
     const mGroup = new THREE.Group();
-    mGroup.position.set(m.x, 0.18, m.z);
+    // The GLB frame's lowest point is its round corner boss (y = 0.070), and the
+    // Rotunda floor disk sits at y = 0.18. Lowering the group by that 0.070 lands
+    // the mirror's own bottom corners flush on the floor. The separated pedestal
+    // (cabinet + square corner blocks) now lives entirely below the floor and is
+    // not drawn.
+    mGroup.position.set(m.x, 0.11, m.z);
     mGroup.rotation.y = m.rotY;
 
     const frameMat = m.isBackFacingCamera
@@ -2320,7 +2834,7 @@ function buildCentralMirrorRotunda(
     );
     roseMesh.position.set(
       0,
-      ornateMirrorAssets ? 2.75 : mirrorH - 0.18 * 0.36,
+      ornateMirrorAssets ? ornateMirrorAssets.roseCrownY : mirrorH - 0.18 * 0.36,
       0,
     );
     roseMesh.scale.setScalar(0.24);
@@ -2393,41 +2907,59 @@ function buildCentralMirrorRotunda(
     });
   }
 
-  // 3. Authentic Crimson-Red Chamberstick Candles & Warm Misty Flame Halos on the Rotunda Floor
+  // 3. Authentic Crimson-Red Ritual Taper Candles & Warm Misty Flame Halos on the Rotunda Floor
   //    All 11 candles sit 100% flush on the Rotunda floor disk (y = 0.18) with verified radial
   //    clearance from the 8 standing Baroque mirrors (zero floating or frame clipping).
-  const rotundaCandleGeos = createGothicCandleGeometries(true);
+  const fallbackRotundaCandleGeos = envPropsAssets
+    ? null
+    : createGothicCandleGeometries(true);
+  const rStandGeo = envPropsAssets
+    ? envPropsAssets.ritualStandGeo
+    : fallbackRotundaCandleGeos!.standGeo;
+  const rWaxGeo = envPropsAssets
+    ? envPropsAssets.ritualWaxGeo
+    : fallbackRotundaCandleGeos!.waxGeo;
+  const rFlameGeo = envPropsAssets
+    ? envPropsAssets.ritualFlameGeo
+    : fallbackRotundaCandleGeos!.flameGeo;
+  const rStandMat = envPropsAssets?.bronzeMat ?? materials.gildedGold;
+  const rWaxMat = envPropsAssets?.crimsonWaxMat ?? materials.candleWax;
+  const rFlameY = envPropsAssets
+    ? 0.765
+    : fallbackRotundaCandleGeos!.flameCenterY;
 
+  const outerCobbleY = floorKitAssets ? 0.05 : 0.18;
   const rotundaCandles: [number, number, number, number][] = [
     [-0.68, 0.18, -2.52, 1.06], // Front-left of North mirror (inward on diamond floor)
     [0.68, 0.18, -2.52, 1.06], // Front-right of North mirror (inward on diamond floor)
     [-1.34, 0.18, -2.58, 0.96], // Inner gap between NW and N mirrors
-    [-2.82, 0.18, -2.78, 1.04], // Outer cobblestone ring behind NW mirror (candle 1)
-    [-3.18, 0.18, -2.35, 0.94], // Outer cobblestone ring behind NW mirror (candle 2)
-    [2.82, 0.18, -2.78, 0.98], // Outer cobblestone ring behind NE mirror
-    [3.82, 0.18, -0.68, 0.96], // Outer cobblestone ring east of East mirror
+    [-2.82, outerCobbleY, -2.78, 1.04], // Outer cobblestone ring behind NW mirror (candle 1)
+    [-3.18, outerCobbleY, -2.35, 0.94], // Outer cobblestone ring behind NW mirror (candle 2)
+    [2.82, outerCobbleY, -2.78, 0.98], // Outer cobblestone ring behind NE mirror
+    [3.82, outerCobbleY, -0.68, 0.96], // Outer cobblestone ring east of East mirror
     [-2.56, 0.18, 0.78, 0.96], // Inner diamond floor between West and SW mirrors
-    [-2.96, 0.18, 2.72, 0.96], // Outer cobblestone ring outside SW mirror (candle 1)
-    [-3.38, 0.18, 2.32, 0.84], // Outer cobblestone ring outside SW mirror (candle 2)
-    [2.98, 0.18, 2.68, 0.92], // Outer cobblestone ring outside SE mirror
+    [-2.96, outerCobbleY, 2.72, 0.96], // Outer cobblestone ring outside SW mirror (candle 1)
+    [-3.38, outerCobbleY, 2.32, 0.84], // Outer cobblestone ring outside SW mirror (candle 2)
+    [2.98, outerCobbleY, 2.68, 0.92], // Outer cobblestone ring outside SE mirror
   ];
 
-  for (const [cx, cy, cz, sc] of rotundaCandles) {
+  rotundaCandles.forEach(([cx, cy, cz, sc], idx) => {
     const cGroup = new THREE.Group();
     cGroup.position.set(cx, cy, cz);
+    cGroup.rotation.y = (idx * 1.45) % (Math.PI * 2);
     cGroup.scale.setScalar(sc);
 
-    cGroup.add(new THREE.Mesh(rotundaCandleGeos.standGeo, materials.gildedGold));
-    cGroup.add(new THREE.Mesh(rotundaCandleGeos.waxGeo, materials.candleWax));
-    cGroup.add(new THREE.Mesh(rotundaCandleGeos.flameGeo, materials.candleFlame));
+    cGroup.add(new THREE.Mesh(rStandGeo, rStandMat));
+    cGroup.add(new THREE.Mesh(rWaxGeo, rWaxMat));
+    cGroup.add(new THREE.Mesh(rFlameGeo, materials.candleFlame));
 
     const halo = new THREE.Sprite(materials.candleHaloSprite);
-    halo.position.set(0, rotundaCandleGeos.flameCenterY, 0);
+    halo.position.set(0, rFlameY, 0);
     halo.scale.set(0.92, 0.92, 1.0);
     cGroup.add(halo);
 
     group.add(cGroup);
-  }
+  });
 
   // Merge only the static floor disk, pedestal, and candle meshes while keeping the 8 mirror groups distinct
   mergeStaticGroupByMaterial(
@@ -2436,10 +2968,12 @@ function buildCentralMirrorRotunda(
     new Set([cardinalMirrorsGroup, diagonalMirrorsGroup]),
   );
   baseCylGeo.dispose();
-  floorDiskGeo.dispose();
-  rotundaCandleGeos.standGeo.dispose();
-  rotundaCandleGeos.waxGeo.dispose();
-  rotundaCandleGeos.flameGeo.dispose();
+  fallbackFloorDiskGeo?.dispose();
+  if (fallbackRotundaCandleGeos) {
+    fallbackRotundaCandleGeos.standGeo.dispose();
+    fallbackRotundaCandleGeos.waxGeo.dispose();
+    fallbackRotundaCandleGeos.flameGeo.dispose();
+  }
 
   // Pre-compute exact world-space mirror plane points, inward normals, and frustum bounding spheres
   group.updateMatrixWorld(true);
@@ -2490,14 +3024,12 @@ function buildOriginalGameEventsGroup(
   const watchGeo = new THREE.OctahedronGeometry(0.18, 1);
   watchGeo.scale(1.2, 0.45, 1.2);
   watchGeo.translate(0, 0.22, 0);
-  const scissorBladeGeo = new THREE.ConeGeometry(0.12, 1.35, 4);
 
   const rotundaCenter = LANDMARKS.centralPavilion.world;
 
   for (const ev of MAZE_EVENTS) {
-    const [wx, wy, wz] = tileToWorld(ev.gridX, ev.gridY);
-
     if (ev.name === "saveBox") {
+      const [, wy] = tileToWorld(ev.gridX, ev.gridY);
       // Low-profile Gilded Pocket Watch Inlay on the northern bridge outside the 8-mirror circle
       const saveGroup = new THREE.Group();
       saveGroup.position.set(
@@ -2508,23 +3040,12 @@ function buildOriginalGameEventsGroup(
       saveGroup.add(new THREE.Mesh(pedGeo, materials.antiqueBronze));
       saveGroup.add(new THREE.Mesh(watchGeo, materials.gildedGold));
       eventsGroup.add(saveGroup);
-    } else if (ev.name.startsWith("Scissor")) {
-      // Golden Scissors Relic
-      const scGroup = new THREE.Group();
-      scGroup.position.set(wx, wy + 1.1, wz);
-      const b1 = new THREE.Mesh(scissorBladeGeo, materials.gildedGold);
-      b1.rotation.z = 0.38;
-      const b2 = new THREE.Mesh(scissorBladeGeo, materials.gildedGold);
-      b2.rotation.z = -0.38;
-      scGroup.add(b1, b2);
-      eventsGroup.add(scGroup);
     }
   }
 
   mergeStaticGroupByMaterial(eventsGroup, geometriesToDispose);
   pedGeo.dispose();
   watchGeo.dispose();
-  scissorBladeGeo.dispose();
 
   return eventsGroup;
 }
@@ -2537,21 +3058,36 @@ function buildForegroundFramingElements(
   materials: LabyrinthMaterials,
   geometriesToDispose: THREE.BufferGeometry[],
   ornateMirrorAssets?: OrnateMirrorGlbGeometries | null,
+  heroMirrorAssets?: OrnateMirrorGlbGeometries | null,
 ): THREE.Group {
   const fgGroup = new THREE.Group();
 
-  const giantFrameGeo = ornateMirrorAssets
-    ? ornateMirrorAssets.frameGeo.clone().scale(8.5 / 1.92, 22.0 / 2.85, 3.2)
-    : createGothicMirrorFrameGeometry(8.5, 22.0, 0.65, 0.55);
-  const giantGlassGeo = ornateMirrorAssets
-    ? ornateMirrorAssets.glassGeo.clone().scale(8.5 / 1.92, 22.0 / 2.85, 3.2)
-    : createGothicMirrorGlassGeometry(8.5, 22.0, 0.65);
-  const giantRoseGeo = ornateMirrorAssets
-    ? ornateMirrorAssets.roseGeo.clone()
-    : createStandalone3DGoldenRoseGeometry(0.32);
+  const makeGiantAssets = (assets: OrnateMirrorGlbGeometries | null | undefined) => ({
+    frameGeo: assets
+      ? assets.frameGeo.clone().scale(8.5 / 1.92, 22.0 / 2.85, 3.2)
+      : createGothicMirrorFrameGeometry(8.5, 22.0, 0.65, 0.55),
+    glassGeo: assets
+      ? assets.glassGeo.clone().scale(8.5 / 1.92, 22.0 / 2.85, 3.2)
+      : createGothicMirrorGlassGeometry(8.5, 22.0, 0.65),
+    roseGeo: assets
+      ? assets.roseGeo.clone()
+      : createStandalone3DGoldenRoseGeometry(0.32),
+    frameMat: assets?.frameMat ?? materials.gildedGold,
+    roseMat: assets?.roseMat ?? materials.goldenRose,
+    crownY: assets ? 22.0 * (assets.roseCrownY / 2.85) : 22.0 - 0.65 * 0.36,
+    isGlb: Boolean(assets),
+  });
+
+  const goldVariant = makeGiantAssets(ornateMirrorAssets);
+  const heroVariant =
+    heroMirrorAssets && heroMirrorAssets !== ornateMirrorAssets
+      ? makeGiantAssets(heroMirrorAssets)
+      : goldVariant;
+
   const crestGeo = new THREE.ConeGeometry(0.42, 2.2, 6);
   crestGeo.translate(0, 22.8, 0);
 
+  let fgMirrorIdx = 0;
   const buildCustomForegroundMirror = (
     x: number,
     y: number,
@@ -2562,39 +3098,32 @@ function buildForegroundFramingElements(
     scaleW: number,
     scaleH: number,
   ): THREE.Group => {
+    const variant = fgMirrorIdx++ % 2 === 0 ? heroVariant : goldVariant;
     const mGroup = new THREE.Group();
     mGroup.position.set(x, y, z);
     mGroup.rotation.set(rotX, rotY, rotZ);
 
-    const frameMesh = new THREE.Mesh(
-      giantFrameGeo,
-      ornateMirrorAssets?.frameMat ?? materials.gildedGold,
-    );
+    const frameMesh = new THREE.Mesh(variant.frameGeo, variant.frameMat);
     frameMesh.scale.set(scaleW, scaleH, 1.0);
     mGroup.add(frameMesh);
 
-    const glassMesh = new THREE.Mesh(giantGlassGeo, materials.mirrorGlass);
-    if (!ornateMirrorAssets) glassMesh.position.z = 0.05;
+    const glassMesh = new THREE.Mesh(variant.glassGeo, materials.mirrorGlass);
+    if (!variant.isGlb) glassMesh.position.z = 0.05;
     glassMesh.scale.set(scaleW, scaleH, 1.0);
     mGroup.add(glassMesh);
 
-    if (!ornateMirrorAssets) {
+    if (!variant.isGlb) {
       const crestMesh = new THREE.Mesh(crestGeo, materials.gildedGold);
       crestMesh.scale.set(scaleW, scaleH, 1.0);
       mGroup.add(crestMesh);
     }
 
     // Keep 3D Golden Rose strictly 1:1:1 circular regardless of mirror aspect ratio
-    const roseMesh = new THREE.Mesh(
-      giantRoseGeo,
-      ornateMirrorAssets?.roseMat ?? materials.goldenRose,
+    const roseMesh = new THREE.Mesh(variant.roseGeo, variant.roseMat);
+    roseMesh.position.set(0, variant.crownY * scaleH, 0);
+    roseMesh.scale.setScalar(
+      0.92 * Math.min(scaleW * 1.15, Math.sqrt(scaleW * scaleH)),
     );
-    roseMesh.position.set(
-      0,
-      (ornateMirrorAssets ? 22.0 * (2.75 / 2.85) : 22.0 - 0.65 * 0.36) * scaleH,
-      0,
-    );
-    roseMesh.scale.setScalar(0.92 * Math.min(scaleW * 1.15, Math.sqrt(scaleW * scaleH)));
     mGroup.add(roseMesh);
 
     return mGroup;
@@ -2634,15 +3163,19 @@ function buildForegroundFramingElements(
 
   fgGroup.position.y = -3.2;
   mergeStaticGroupByMaterial(fgGroup, geometriesToDispose);
-  [
-    giantFrameGeo,
-    giantGlassGeo,
-    giantRoseGeo,
+  const disposeSet: THREE.BufferGeometry[] = [
+    goldVariant.frameGeo,
+    goldVariant.glassGeo,
+    goldVariant.roseGeo,
     crestGeo,
     postGeo,
     lanternCageGeo,
     lanternCapGeo,
-  ].forEach((g) => g.dispose());
+  ];
+  if (heroVariant !== goldVariant) {
+    disposeSet.push(heroVariant.frameGeo, heroVariant.glassGeo, heroVariant.roseGeo);
+  }
+  disposeSet.forEach((g) => g.dispose());
 
   return fgGroup;
 }
@@ -3201,6 +3734,7 @@ function buildCathedralBackdropAndGodRays(
   materials: LabyrinthMaterials,
   geometriesToDispose: THREE.BufferGeometry[],
   cathedralWindowAssets?: CathedralWindowGlbGeometries | null,
+  harpaeWindowAssets?: CathedralWindowGlbGeometries | null,
 ): {
   cathedralGroup: THREE.Group;
   godRaysGroup: THREE.Group;
@@ -3236,35 +3770,67 @@ function buildCathedralBackdropAndGodRays(
   }
   const colGeo = mergeBufferGeometries(pierParts, 2.0, 64.0);
 
-  // High-Poly Gothic Pointed-Arch Stained Glass Window (836-shard Fleta leaded mosaic GLB or procedural fallback)
-  let winStoneGeo: THREE.BufferGeometry;
-  let winGoldGeo: THREE.BufferGeometry;
-  let winLeadGeo: THREE.BufferGeometry | null = null;
-  let winGlassGeo: THREE.BufferGeometry;
-  if (cathedralWindowAssets) {
-    winStoneGeo = cathedralWindowAssets.stoneGeo.clone();
-    winGoldGeo = cathedralWindowAssets.goldGeo.clone();
-    winLeadGeo = cathedralWindowAssets.leadGeo.clone();
-    winGlassGeo = cathedralWindowAssets.glassGeo.clone();
-  } else {
+  interface CathedralWindowVariantSpec {
+    stoneGeo: THREE.BufferGeometry;
+    goldGeo: THREE.BufferGeometry;
+    leadGeo: THREE.BufferGeometry | null;
+    glassGeo: THREE.BufferGeometry;
+    stoneMat: THREE.Material;
+    goldMat: THREE.Material;
+    leadMat: THREE.Material;
+    glassMat: THREE.Material;
+  }
+
+  const createVariantSpec = (
+    assets?: CathedralWindowGlbGeometries | null,
+  ): CathedralWindowVariantSpec => {
+    if (assets) {
+      const sGeo = assets.stoneGeo.clone();
+      const gGeo = assets.goldGeo.clone();
+      const ldGeo = assets.leadGeo.clone();
+      const glGeo = assets.glassGeo.clone();
+      geometriesToDispose.push(sGeo, gGeo, ldGeo, glGeo);
+      return {
+        stoneGeo: sGeo,
+        goldGeo: gGeo,
+        leadGeo: ldGeo,
+        glassGeo: glGeo,
+        stoneMat: assets.stoneMat ?? materials.gothicMasonry,
+        goldMat: assets.goldMat ?? materials.gildedGold,
+        leadMat: assets.leadMat ?? materials.wroughtIron,
+        glassMat: assets.glassMat ?? materials.stainedGlass,
+      };
+    }
     const fallbackWin = createHighPolyGothicCathedralWindowGeometries(
       5.4,
       16.8,
       0.75,
     );
-    winStoneGeo = fallbackWin.stoneGeo;
-    winGoldGeo = fallbackWin.goldGeo;
-    winGlassGeo = fallbackWin.glassGeo;
-    winGlassGeo.translate(0, 0, -0.04);
-  }
+    fallbackWin.glassGeo.translate(0, 0, -0.04);
+    geometriesToDispose.push(
+      fallbackWin.stoneGeo,
+      fallbackWin.goldGeo,
+      fallbackWin.glassGeo,
+    );
+    return {
+      stoneGeo: fallbackWin.stoneGeo,
+      goldGeo: fallbackWin.goldGeo,
+      leadGeo: null,
+      glassGeo: fallbackWin.glassGeo,
+      stoneMat: materials.gothicMasonry,
+      goldMat: materials.gildedGold,
+      leadMat: materials.wroughtIron,
+      glassMat: materials.stainedGlass,
+    };
+  };
 
-  const winStoneMat = cathedralWindowAssets?.stoneMat ?? materials.gothicMasonry;
-  const winGoldMat = cathedralWindowAssets?.goldMat ?? materials.gildedGold;
-  const winLeadMat = cathedralWindowAssets?.leadMat ?? materials.wroughtIron;
-  const winGlassMat = cathedralWindowAssets?.glassMat ?? materials.stainedGlass;
-
-  geometriesToDispose.push(colGeo, winStoneGeo, winGoldGeo, winGlassGeo);
-  if (winLeadGeo) geometriesToDispose.push(winLeadGeo);
+  geometriesToDispose.push(colGeo);
+  const windowVariants: CathedralWindowVariantSpec[] = [
+    createVariantSpec(cathedralWindowAssets),
+  ];
+  const harpaeVariantIdx = harpaeWindowAssets
+    ? windowVariants.push(createVariantSpec(harpaeWindowAssets)) - 1
+    : 0;
 
   const pillarTransforms: [number, number, number][] = [];
   interface WindowPlacement {
@@ -3274,11 +3840,13 @@ function buildCathedralBackdropAndGodRays(
     rotY: number;
     scale: number;
     wallGroup: 0 | 1 | 2 | 3; // 0: North, 1: West, 2: East, 3: Subterranean Chasm
+    variantIdx: number;
   }
   const windowTransforms: WindowPlacement[] = [];
 
-  // 1. North Cathedral Wall Bays (z = -43.2)
+  // 1. North Cathedral Wall Bays (z = -43.2) alternating Fleta & Harpae stained glass
   const numBays = 9;
+  let chasmCount = 0;
   for (let i = 0; i < numBays; i++) {
     const bx = (i - (numBays - 1) * 0.5) * 9.5;
     pillarTransforms.push([bx - 4.75, -18, -43]);
@@ -3289,6 +3857,7 @@ function buildCathedralBackdropAndGodRays(
       rotY: 0,
       scale: 1.08,
       wallGroup: 0,
+      variantIdx: i % 2 === 1 ? harpaeVariantIdx : 0,
     });
 
     // Lower Subterranean Chasm Gothic Pointed-Arch Windows visible through the floor gaps
@@ -3300,7 +3869,9 @@ function buildCathedralBackdropAndGodRays(
         rotY: 0,
         scale: 0.75,
         wallGroup: 3,
+        variantIdx: chasmCount % 2 === 1 ? harpaeVariantIdx : 0,
       });
+      chasmCount++;
     }
   }
 
@@ -3312,9 +3883,10 @@ function buildCathedralBackdropAndGodRays(
     rotY: 0,
     scale: 0.72,
     wallGroup: 3,
+    variantIdx: harpaeVariantIdx,
   });
 
-  // 2. East & West Cathedral Nave Walls (x = ±42.5) with towering Gothic Pointed-Arch Windows along all 8 bays
+  // 2. East & West Cathedral Nave Walls (x = ±42.5) alternating Fleta & Harpae along all 8 bays
   for (let i = 0; i < 8; i++) {
     const bz = (i - 3.5) * 10.0;
     for (const side of [-1, 1] as const) {
@@ -3326,6 +3898,7 @@ function buildCathedralBackdropAndGodRays(
         rotY: -side * Math.PI * 0.5,
         scale: 1.15,
         wallGroup: side < 0 ? 1 : 2,
+        variantIdx: (i + (side > 0 ? 1 : 0)) % 2 === 1 ? harpaeVariantIdx : 0,
       });
     }
   }
@@ -3354,50 +3927,55 @@ function buildCathedralBackdropAndGodRays(
     cathedralGroup.add(pInst);
   }
 
-  // Static Cathedral Window Meshes for Orbit / Overview Vistas (partitioned into 4 directional groups)
+  // Static Cathedral Window Meshes for Orbit / Overview Vistas (partitioned by directional wall group & window variant)
   const staticWallWinGroup = new THREE.Group();
   for (let wg = 0; wg < 4; wg++) {
-    const placements = windowTransforms.filter((w) => w.wallGroup === wg);
-    if (placements.length === 0) continue;
-    const sInst = new THREE.InstancedMesh(
-      winStoneGeo,
-      winStoneMat,
-      placements.length,
-    );
-    const gInst = new THREE.InstancedMesh(
-      winGoldGeo,
-      winGoldMat,
-      placements.length,
-    );
-    const lInst = new THREE.InstancedMesh(
-      winGlassGeo,
-      winGlassMat,
-      placements.length,
-    );
-    const leadInst = winLeadGeo
-      ? new THREE.InstancedMesh(winLeadGeo, winLeadMat, placements.length)
-      : null;
-    placements.forEach((wt, idx) => {
-      dummy.position.set(wt.x, wt.y, wt.z);
-      dummy.rotation.set(0, wt.rotY, 0);
-      dummy.scale.setScalar(wt.scale);
-      dummy.updateMatrix();
-      sInst.setMatrixAt(idx, dummy.matrix);
-      gInst.setMatrixAt(idx, dummy.matrix);
-      lInst.setMatrixAt(idx, dummy.matrix);
-      leadInst?.setMatrixAt(idx, dummy.matrix);
-    });
-    sInst.instanceMatrix.needsUpdate = true;
-    gInst.instanceMatrix.needsUpdate = true;
-    lInst.instanceMatrix.needsUpdate = true;
-    sInst.computeBoundingSphere();
-    gInst.computeBoundingSphere();
-    lInst.computeBoundingSphere();
-    staticWallWinGroup.add(sInst, gInst, lInst);
-    if (leadInst) {
-      leadInst.instanceMatrix.needsUpdate = true;
-      leadInst.computeBoundingSphere();
-      staticWallWinGroup.add(leadInst);
+    for (let vIdx = 0; vIdx < windowVariants.length; vIdx++) {
+      const placements = windowTransforms.filter(
+        (w) => w.wallGroup === wg && w.variantIdx === vIdx,
+      );
+      if (placements.length === 0) continue;
+      const spec = windowVariants[vIdx];
+      const sInst = new THREE.InstancedMesh(
+        spec.stoneGeo,
+        spec.stoneMat,
+        placements.length,
+      );
+      const gInst = new THREE.InstancedMesh(
+        spec.goldGeo,
+        spec.goldMat,
+        placements.length,
+      );
+      const lInst = new THREE.InstancedMesh(
+        spec.glassGeo,
+        spec.glassMat,
+        placements.length,
+      );
+      const leadInst = spec.leadGeo
+        ? new THREE.InstancedMesh(spec.leadGeo, spec.leadMat, placements.length)
+        : null;
+      placements.forEach((wt, idx) => {
+        dummy.position.set(wt.x, wt.y, wt.z);
+        dummy.rotation.set(0, wt.rotY, 0);
+        dummy.scale.setScalar(wt.scale);
+        dummy.updateMatrix();
+        sInst.setMatrixAt(idx, dummy.matrix);
+        gInst.setMatrixAt(idx, dummy.matrix);
+        lInst.setMatrixAt(idx, dummy.matrix);
+        leadInst?.setMatrixAt(idx, dummy.matrix);
+      });
+      sInst.instanceMatrix.needsUpdate = true;
+      gInst.instanceMatrix.needsUpdate = true;
+      lInst.instanceMatrix.needsUpdate = true;
+      sInst.computeBoundingSphere();
+      gInst.computeBoundingSphere();
+      lInst.computeBoundingSphere();
+      staticWallWinGroup.add(sInst, gInst, lInst);
+      if (leadInst) {
+        leadInst.instanceMatrix.needsUpdate = true;
+        leadInst.computeBoundingSphere();
+        staticWallWinGroup.add(leadInst);
+      }
     }
   }
   cathedralGroup.add(staticWallWinGroup);
@@ -3421,42 +3999,35 @@ function buildCathedralBackdropAndGodRays(
 
   const fpWallWinGroup = new THREE.Group();
   fpWallWinGroup.visible = false;
-  const fpWinStone = new THREE.InstancedMesh(
-    winStoneGeo,
-    winStoneMat,
-    upperWinCount,
-  );
-  const fpWinGold = new THREE.InstancedMesh(
-    winGoldGeo,
-    winGoldMat,
-    upperWinCount,
-  );
-  const fpWinGlass = new THREE.InstancedMesh(
-    winGlassGeo,
-    winGlassMat,
-    upperWinCount,
-  );
-  const fpWinLead = winLeadGeo
-    ? new THREE.InstancedMesh(winLeadGeo, winLeadMat, upperWinCount)
-    : null;
-  fpWinStone.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  fpWinGold.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  fpWinGlass.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  fpWinStone.frustumCulled = false;
-  fpWinGold.frustumCulled = false;
-  fpWinGlass.frustumCulled = false;
-  const fpWinStoneArr = fpWinStone.instanceMatrix.array as Float32Array;
-  const fpWinGoldArr = fpWinGold.instanceMatrix.array as Float32Array;
-  const fpWinGlassArr = fpWinGlass.instanceMatrix.array as Float32Array;
-  const fpWinLeadArr = fpWinLead
-    ? (fpWinLead.instanceMatrix.array as Float32Array)
-    : null;
-  fpWallWinGroup.add(fpWinStone, fpWinGold, fpWinGlass);
-  if (fpWinLead) {
-    fpWinLead.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    fpWinLead.frustumCulled = false;
-    fpWallWinGroup.add(fpWinLead);
-  }
+  const fpBatches = windowVariants.map((spec, vIdx) => {
+    const cap = Math.max(
+      1,
+      upperWindows.filter((w) => w.variantIdx === vIdx).length,
+    );
+    const sInst = new THREE.InstancedMesh(spec.stoneGeo, spec.stoneMat, cap);
+    const gInst = new THREE.InstancedMesh(spec.goldGeo, spec.goldMat, cap);
+    const glInst = new THREE.InstancedMesh(spec.glassGeo, spec.glassMat, cap);
+    const ldInst = spec.leadGeo
+      ? new THREE.InstancedMesh(spec.leadGeo, spec.leadMat, cap)
+      : null;
+    for (const inst of [sInst, gInst, glInst, ldInst]) {
+      if (!inst) continue;
+      inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      inst.frustumCulled = false;
+      fpWallWinGroup.add(inst);
+    }
+    return {
+      stone: sInst,
+      gold: gInst,
+      glass: glInst,
+      lead: ldInst,
+      stoneArr: sInst.instanceMatrix.array as Float32Array,
+      goldArr: gInst.instanceMatrix.array as Float32Array,
+      glassArr: glInst.instanceMatrix.array as Float32Array,
+      leadArr: ldInst ? (ldInst.instanceMatrix.array as Float32Array) : null,
+      visCount: 0,
+    };
+  });
   cathedralGroup.add(fpWallWinGroup);
 
   const N_BINS = 1440;
@@ -3477,7 +4048,10 @@ function buildCathedralBackdropAndGodRays(
     const fwdX = horizLen > 1e-4 ? lookDirX / horizLen : 0;
     const fwdZ = horizLen > 1e-4 ? lookDirZ / horizLen : -1;
 
-    let visWin = 0;
+    for (const batch of fpBatches) {
+      batch.visCount = 0;
+    }
+
     for (let i = 0; i < upperWinCount; i++) {
       const wt = upperWindows[i];
       const dx = wt.x - camX;
@@ -3510,38 +4084,29 @@ function buildCathedralBackdropAndGodRays(
 
       if (!unoccluded) continue;
 
+      const batch = fpBatches[wt.variantIdx];
       const srcOff = i * 16;
-      const dstOff = visWin * 16;
+      const dstOff = batch.visCount * 16;
       for (let k = 0; k < 16; k++) {
         const v = masterWinMats[srcOff + k];
-        fpWinStoneArr[dstOff + k] = v;
-        fpWinGoldArr[dstOff + k] = v;
-        fpWinGlassArr[dstOff + k] = v;
-        if (fpWinLeadArr) fpWinLeadArr[dstOff + k] = v;
+        batch.stoneArr[dstOff + k] = v;
+        batch.goldArr[dstOff + k] = v;
+        batch.glassArr[dstOff + k] = v;
+        if (batch.leadArr) batch.leadArr[dstOff + k] = v;
       }
-      visWin++;
+      batch.visCount++;
     }
 
-    fpWinStone.count = visWin;
-    fpWinGold.count = visWin;
-    fpWinGlass.count = visWin;
-    fpWinStone.instanceMatrix.clearUpdateRanges();
-    fpWinGold.instanceMatrix.clearUpdateRanges();
-    fpWinGlass.instanceMatrix.clearUpdateRanges();
-    if (fpWinLead) {
-      fpWinLead.count = visWin;
-      fpWinLead.instanceMatrix.clearUpdateRanges();
-    }
-    if (visWin > 0) {
-      fpWinStone.instanceMatrix.addUpdateRange(0, visWin * 16);
-      fpWinGold.instanceMatrix.addUpdateRange(0, visWin * 16);
-      fpWinGlass.instanceMatrix.addUpdateRange(0, visWin * 16);
-      fpWinStone.instanceMatrix.needsUpdate = true;
-      fpWinGold.instanceMatrix.needsUpdate = true;
-      fpWinGlass.instanceMatrix.needsUpdate = true;
-      if (fpWinLead) {
-        fpWinLead.instanceMatrix.addUpdateRange(0, visWin * 16);
-        fpWinLead.instanceMatrix.needsUpdate = true;
+    for (const batch of fpBatches) {
+      const visWin = batch.visCount;
+      for (const inst of [batch.stone, batch.gold, batch.glass, batch.lead]) {
+        if (!inst) continue;
+        inst.count = visWin;
+        inst.instanceMatrix.clearUpdateRanges();
+        if (visWin > 0) {
+          inst.instanceMatrix.addUpdateRange(0, visWin * 16);
+          inst.instanceMatrix.needsUpdate = true;
+        }
       }
     }
   };
@@ -3649,11 +4214,17 @@ export function buildLabyrinthScene(
   ornateMirrorAssets?: OrnateMirrorGlbGeometries | null,
   cathedralWindowAssets?: CathedralWindowGlbGeometries | null,
   floorKitAssets?: FloorKitGlbGeometries | null,
+  envPropsAssets?: EnvPropsGlbGeometries | null,
+  heroMirrorAssets?: OrnateMirrorGlbGeometries | null,
+  harpaeWindowAssets?: CathedralWindowGlbGeometries | null,
 ): BuiltLabyrinthScene {
   const rootGroup = new THREE.Group();
   const geometriesToDispose: THREE.BufferGeometry[] = [];
   const dummy = new THREE.Object3D();
   const colorScratch = new THREE.Color();
+  materials.setFloorKit3DMode(Boolean(floorKitAssets));
+  const TERRACE_DROP = floorKitAssets ? 0.13 : 0.04;
+  const WALK_COBBLE_DROP = floorKitAssets ? 0.048 : 0.04;
 
   // Build quick lookup of occupied tiles (walkable + terrace) for cliff edge balustrade placement
   const occupiedGrid = Array.from({ length: MAP_HEIGHT }, () =>
@@ -3677,12 +4248,29 @@ export function buildLabyrinthScene(
   // ---------------------------------------------------------------------------
   const tileGeo = floorKitAssets
     ? floorKitAssets.slabGeo.clone()
-    : new THREE.BoxGeometry(1.02, 0.42, 1.02).translate(0, -0.21, 0);
-  geometriesToDispose.push(tileGeo);
+    : ensureWhiteVertexColor(
+        new THREE.BoxGeometry(1.02, 0.42, 1.02).translate(0, -0.21, 0),
+      );
+  const stoneBedGeo = floorKitAssets
+    ? floorKitAssets.stoneBedGeo.clone()
+    : ensureWhiteVertexColor(
+        new THREE.BoxGeometry(1.02, 0.42, 1.02).translate(0, -0.21, 0),
+      );
+  geometriesToDispose.push(tileGeo, stoneBedGeo);
 
   const visibleWalkableTiles = WALKABLE_TILES.filter(
     (tile) => !isInsideRotunda(tile.worldX, tile.worldZ, 4.35),
   );
+  const fullMarbleWalkTiles = floorKitAssets
+    ? visibleWalkableTiles.filter(
+        (tile) => !floorKitAssets.brokenTileKeys.has(`${tile.x},${tile.y}`),
+      )
+    : visibleWalkableTiles;
+  const brokenMarbleWalkTiles = floorKitAssets
+    ? visibleWalkableTiles.filter((tile) =>
+        floorKitAssets.brokenTileKeys.has(`${tile.x},${tile.y}`),
+      )
+    : [];
   const visibleTerraceTiles = TERRACE_TILES.filter(
     (tile) => !isInsideRotunda(tile.worldX, tile.worldZ, 4.35),
   );
@@ -3691,7 +4279,7 @@ export function buildLabyrinthScene(
   rootGroup.add(fullMazeFloorAndPropsGroup);
 
   for (let q = 0; q < 4; q++) {
-    const qWalk = visibleWalkableTiles.filter(
+    const qWalk = fullMarbleWalkTiles.filter(
       (t) => (t.worldX >= 0 ? 1 : 0) + (t.worldZ >= 0 ? 2 : 0) === q,
     );
     if (qWalk.length > 0) {
@@ -3700,6 +4288,7 @@ export function buildLabyrinthScene(
         materials.checkeredMarble,
         qWalk.length,
       );
+      cInst.castShadow = Boolean(floorKitAssets);
       cInst.receiveShadow = true;
       qWalk.forEach((tile, i) => {
         const wy = getTileElevation(tile.x, tile.y);
@@ -3714,24 +4303,50 @@ export function buildLabyrinthScene(
       fullMazeFloorAndPropsGroup.add(cInst);
     }
 
-    const qSlate = visibleTerraceTiles.filter(
+    if (floorKitAssets) {
+      const brokenGeo = floorKitAssets.brokenCrustQuads[q].clone();
+      geometriesToDispose.push(brokenGeo);
+      const brokenMesh = new THREE.Mesh(
+        brokenGeo,
+        materials.checkeredMarble,
+      );
+      brokenMesh.position.set(0, -6.0, 0);
+      brokenMesh.castShadow = true;
+      brokenMesh.receiveShadow = true;
+      fullMazeFloorAndPropsGroup.add(brokenMesh);
+    }
+
+    const qTerrace = visibleTerraceTiles.filter(
       (t) => (t.worldX >= 0 ? 1 : 0) + (t.worldZ >= 0 ? 2 : 0) === q,
     );
-    if (qSlate.length > 0) {
+    const qBrokenWalk = brokenMarbleWalkTiles.filter(
+      (t) => (t.worldX >= 0 ? 1 : 0) + (t.worldZ >= 0 ? 2 : 0) === q,
+    );
+    const qStoneCount = qTerrace.length + qBrokenWalk.length;
+    if (qStoneCount > 0) {
       const sInst = new THREE.InstancedMesh(
-        tileGeo,
+        stoneBedGeo,
         materials.mossySlate,
-        qSlate.length,
+        qStoneCount,
       );
       sInst.receiveShadow = true;
-      qSlate.forEach((tile, i) => {
+      let sIdx = 0;
+      for (const tile of qTerrace) {
         const wy = getTileElevation(tile.x, tile.y);
-        dummy.position.set(tile.worldX, wy - 0.04, tile.worldZ);
+        dummy.position.set(tile.worldX, wy - TERRACE_DROP, tile.worldZ);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        sInst.setMatrixAt(i, dummy.matrix);
-      });
+        sInst.setMatrixAt(sIdx++, dummy.matrix);
+      }
+      for (const tile of qBrokenWalk) {
+        const wy = getTileElevation(tile.x, tile.y);
+        dummy.position.set(tile.worldX, wy - WALK_COBBLE_DROP, tile.worldZ);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        sInst.setMatrixAt(sIdx++, dummy.matrix);
+      }
       sInst.instanceMatrix.needsUpdate = true;
       sInst.computeBoundingSphere();
       fullMazeFloorAndPropsGroup.add(sInst);
@@ -3759,35 +4374,66 @@ export function buildLabyrinthScene(
         [1, 0, -Math.PI * 0.5],
       ];
       let isEdge = false;
+      const isPureCobbleWalk =
+        occVal === 1 &&
+        Boolean(floorKitAssets?.pureCobbleTileKeys.has(`${tx},${ty}`));
+      const edgeY =
+        occVal === 2
+          ? wy - TERRACE_DROP
+          : isPureCobbleWalk
+            ? wy - WALK_COBBLE_DROP
+            : wy;
       for (const [dx, dy, rotY] of neighbors) {
         const nVal = occupiedGrid[ty + dy]?.[tx + dx] ?? 0;
         if (nVal === 0) {
-          edgeTrimSegments.push([wx + dx * 0.42, wy, wz + dy * 0.42, rotY]);
+          edgeTrimSegments.push([wx + dx * 0.42, edgeY, wz + dy * 0.42, rotY]);
           isEdge = true;
         }
       }
       if (isEdge && (tx * 7 + ty * 13) % 5 === 0) {
         supportPillars.push([wx, wy, wz]);
       }
-      // Scatter weathered dark stone rubble on outer edges / fractured terrace corners (skipping narrow sanctuary corridor center)
+      // Scatter weathered dark stone rubble tucked right against fractured marble ledges or outer cliff edges
       const isSanctuaryWalk = tx >= 9 && tx <= 13 && ty >= 4 && ty <= 13;
-      if (
-        floorKitAssets &&
-        !isSanctuaryWalk &&
-        ((occVal === 2 && (tx * 17 + ty * 31) % 13 === 0) ||
-          (occVal === 1 && isEdge && (tx * 23 + ty * 11) % 19 === 0))
-      ) {
-        const yaw = ((tx * 13 + ty * 29) % 100) * 0.0628;
-        const sc = 0.72 + ((tx * 7 + ty * 19) % 10) * 0.045;
-        const yOff = occVal === 2 ? wy - 0.04 : wy;
-        rubbleClusters.push([wx, yOff, wz, yaw, sc]);
+      if (floorKitAssets && !isSanctuaryWalk) {
+        let adjWalkDx = 0;
+        let adjWalkDy = 0;
+        let hasAdjWalk = false;
+        if (occVal === 2) {
+          for (const [dx, dy] of neighbors) {
+            if ((occupiedGrid[ty + dy]?.[tx + dx] ?? 0) === 1) {
+              adjWalkDx = dx;
+              adjWalkDy = dy;
+              hasAdjWalk = true;
+              break;
+            }
+          }
+        }
+        if (
+          (occVal === 2 && hasAdjWalk && (tx * 17 + ty * 31) % 7 === 0) ||
+          (occVal === 1 && isEdge && (tx * 23 + ty * 11) % 19 === 0)
+        ) {
+          const yaw = ((tx * 13 + ty * 29) % 100) * 0.0628;
+          const sc = 0.72 + ((tx * 7 + ty * 19) % 10) * 0.045;
+          const yOff =
+            occVal === 2
+              ? wy - TERRACE_DROP
+              : isPureCobbleWalk
+                ? wy - WALK_COBBLE_DROP
+                : wy;
+          const rx = occVal === 2 ? wx + adjWalkDx * 0.34 : wx;
+          const rz = occVal === 2 ? wz + adjWalkDy * 0.34 : wz;
+          rubbleClusters.push([rx, yOff, rz, yaw, sc]);
+        }
       }
     }
   }
 
   const trimGeo = floorKitAssets
     ? floorKitAssets.cliffGeo.clone()
-    : new THREE.BoxGeometry(1.04, 0.34, 0.14).translate(0, -0.05, 0);
+    : ensureWhiteVertexColor(
+        new THREE.BoxGeometry(1.04, 0.34, 0.14).translate(0, -0.05, 0),
+      );
   const viaductPillarGeo = new THREE.CylinderGeometry(0.24, 0.38, 18.0, 8);
   viaductPillarGeo.translate(0, -9.2, 0);
   geometriesToDispose.push(trimGeo, viaductPillarGeo);
@@ -3878,7 +4524,7 @@ export function buildLabyrinthScene(
     mGlassGeo = ornateMirrorAssets.glassGeo.clone();
     mBackingGeo = ornateMirrorAssets.backingGeo.clone();
     mBaseGeo = ornateMirrorAssets.pedestalGeo.clone();
-    corridorCrownRatio = 2.75 / CORRIDOR_REF_H;
+    corridorCrownRatio = MIRROR_GLB_ROSE_CROWN_Y / CORRIDOR_REF_H;
   } else {
     const baseFrameGeo = createGothicMirrorFrameGeometry(
       CORRIDOR_REF_W,
@@ -4118,8 +4764,8 @@ export function buildLabyrinthScene(
     rotundaLocalCorridorGroup.add(rFrame, rRose, rGlass, rBacking, rBase);
   }
 
-  // Also include local walkable checkered floor tiles & terrace slates within 16m of the Central Pavilion
-  const localWalkTiles = visibleWalkableTiles.filter(
+  // Also include local walkable checkered floor tiles, broken marble crust & terrace slates within 16m of the Central Pavilion
+  const localWalkTiles = fullMarbleWalkTiles.filter(
     (t) =>
       Math.hypot(
         t.worldX - rotundaWorld.worldX,
@@ -4144,27 +4790,55 @@ export function buildLabyrinthScene(
     lcInst.frustumCulled = false;
     rotundaLocalCorridorGroup.add(lcInst);
   }
-  const localTerraceTiles = visibleTerraceTiles.filter(
+  if (floorKitAssets) {
+    const localBrokenGeo = floorKitAssets.brokenCrustRotundaLocal.clone();
+    geometriesToDispose.push(localBrokenGeo);
+    const localBrokenMesh = new THREE.Mesh(
+      localBrokenGeo,
+      materials.checkeredMarble,
+    );
+    localBrokenMesh.position.set(0, -6.0, 0);
+    localBrokenMesh.frustumCulled = false;
+    rotundaLocalCorridorGroup.add(localBrokenMesh);
+  }
+  const localTerraceOnly = visibleTerraceTiles.filter(
     (t) =>
       Math.hypot(
         t.worldX - rotundaWorld.worldX,
         t.worldZ - rotundaWorld.worldZ,
       ) <= 16.0,
   );
-  if (localTerraceTiles.length > 0) {
+  const localBrokenWalk = brokenMarbleWalkTiles.filter(
+    (t) =>
+      Math.hypot(
+        t.worldX - rotundaWorld.worldX,
+        t.worldZ - rotundaWorld.worldZ,
+      ) <= 16.0,
+  );
+  const localStoneCount = localTerraceOnly.length + localBrokenWalk.length;
+  if (localStoneCount > 0) {
     const lsInst = new THREE.InstancedMesh(
-      tileGeo,
+      stoneBedGeo,
       materials.mossySlate,
-      localTerraceTiles.length,
+      localStoneCount,
     );
-    localTerraceTiles.forEach((tile, i) => {
+    let lsIdx = 0;
+    for (const tile of localTerraceOnly) {
       const wy = getTileElevation(tile.x, tile.y);
-      dummy.position.set(tile.worldX, wy - 0.04, tile.worldZ);
+      dummy.position.set(tile.worldX, wy - TERRACE_DROP, tile.worldZ);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      lsInst.setMatrixAt(i, dummy.matrix);
-    });
+      lsInst.setMatrixAt(lsIdx++, dummy.matrix);
+    }
+    for (const tile of localBrokenWalk) {
+      const wy = getTileElevation(tile.x, tile.y);
+      dummy.position.set(tile.worldX, wy - WALK_COBBLE_DROP, tile.worldZ);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      lsInst.setMatrixAt(lsIdx++, dummy.matrix);
+    }
     lsInst.instanceMatrix.needsUpdate = true;
     lsInst.frustumCulled = false;
     rotundaLocalCorridorGroup.add(lsInst);
@@ -4266,9 +4940,15 @@ export function buildLabyrinthScene(
     restoreFp: () => void;
   }
 
-  const buildFloatingMirrorInstancedBatch = (
+  const buildSingleVariantFloatingBatch = (
     specs: FloatingSkyMirrorSpec[],
     groupYOffset: number,
+    variantFrameGeo: THREE.BufferGeometry,
+    variantRoseGeo: THREE.BufferGeometry,
+    variantGlassGeo: THREE.BufferGeometry,
+    variantFrameMat: THREE.Material,
+    variantRoseMat: THREE.Material,
+    variantCrownRatio: number,
   ): ControllableFloatingMirrorBatch => {
     const grp = new THREE.Group();
     grp.position.y = groupYOffset;
@@ -4311,7 +4991,7 @@ export function buildLabyrinthScene(
       dummy.matrix.toArray(skyFrameMats, i * 16);
 
       crownOffsetVec
-        .set(0, CORRIDOR_REF_H * corridorCrownRatio * effScaleH, 0)
+        .set(0, CORRIDOR_REF_H * variantCrownRatio * effScaleH, 0)
         .applyQuaternion(dummy.quaternion);
       dummy.position.set(
         sp.x + crownOffsetVec.x,
@@ -4344,17 +5024,17 @@ export function buildLabyrinthScene(
 
       const qCount = qIndices.length;
       const fFrameInst = new THREE.InstancedMesh(
-        mFrameGeo,
-        mirrorFrameMat,
+        variantFrameGeo,
+        variantFrameMat,
         qCount,
       );
       const fRoseInst = new THREE.InstancedMesh(
-        mRoseGeo,
-        mirrorRoseMat,
+        variantRoseGeo,
+        variantRoseMat,
         qCount,
       );
       const fGlassInst = new THREE.InstancedMesh(
-        mGlassGeo,
+        variantGlassGeo,
         materials.mirrorGlass,
         qCount,
       );
@@ -4391,17 +5071,17 @@ export function buildLabyrinthScene(
     const fpSkyGroup = new THREE.Group();
     fpSkyGroup.visible = false;
     const fpSkyFrame = new THREE.InstancedMesh(
-      mFrameGeo,
-      mirrorFrameMat,
+      variantFrameGeo,
+      variantFrameMat,
       totalSky,
     );
     const fpSkyRose = new THREE.InstancedMesh(
-      mRoseGeo,
-      mirrorRoseMat,
+      variantRoseGeo,
+      variantRoseMat,
       totalSky,
     );
     const fpSkyGlass = new THREE.InstancedMesh(
-      mGlassGeo,
+      variantGlassGeo,
       materials.mirrorGlass,
       totalSky,
     );
@@ -4532,6 +5212,101 @@ export function buildLabyrinthScene(
     };
 
     return { group: grp, cullForFirstPerson, restoreFull, restoreFp };
+  };
+
+  const buildFloatingMirrorInstancedBatch = (
+    specs: FloatingSkyMirrorSpec[],
+    groupYOffset: number,
+  ): ControllableFloatingMirrorBatch => {
+    if (!heroMirrorAssets || heroMirrorAssets === ornateMirrorAssets) {
+      return buildSingleVariantFloatingBatch(
+        specs,
+        groupYOffset,
+        mFrameGeo,
+        mRoseGeo,
+        mGlassGeo,
+        mirrorFrameMat,
+        mirrorRoseMat,
+        corridorCrownRatio,
+      );
+    }
+
+    const heroSpecs: FloatingSkyMirrorSpec[] = [];
+    const goldSpecs: FloatingSkyMirrorSpec[] = [];
+    specs.forEach((sp, i) => {
+      if (i % 2 === 0) heroSpecs.push(sp);
+      else goldSpecs.push(sp);
+    });
+
+    const heroFrameGeo = heroMirrorAssets.frameGeo.clone();
+    const heroRoseGeo = heroMirrorAssets.roseGeo.clone();
+    const heroGlassGeo = heroMirrorAssets.glassGeo.clone();
+    geometriesToDispose.push(heroFrameGeo, heroRoseGeo, heroGlassGeo);
+
+    const heroBatch = buildSingleVariantFloatingBatch(
+      heroSpecs,
+      0,
+      heroFrameGeo,
+      heroRoseGeo,
+      heroGlassGeo,
+      heroMirrorAssets.frameMat ?? materials.gildedGold,
+      heroMirrorAssets.roseMat ?? materials.goldenRose,
+      heroMirrorAssets.roseCrownY / CORRIDOR_REF_H,
+    );
+    const goldBatch = buildSingleVariantFloatingBatch(
+      goldSpecs,
+      0,
+      mFrameGeo,
+      mRoseGeo,
+      mGlassGeo,
+      mirrorFrameMat,
+      mirrorRoseMat,
+      corridorCrownRatio,
+    );
+
+    const mixedGroup = new THREE.Group();
+    mixedGroup.position.y = groupYOffset;
+    mixedGroup.add(heroBatch.group, goldBatch.group);
+
+    return {
+      group: mixedGroup,
+      cullForFirstPerson: (
+        camX,
+        camY,
+        camZ,
+        lookDirX,
+        lookDirY,
+        lookDirZ,
+        occluderTopSlope,
+      ) => {
+        heroBatch.cullForFirstPerson(
+          camX,
+          camY,
+          camZ,
+          lookDirX,
+          lookDirY,
+          lookDirZ,
+          occluderTopSlope,
+        );
+        goldBatch.cullForFirstPerson(
+          camX,
+          camY,
+          camZ,
+          lookDirX,
+          lookDirY,
+          lookDirZ,
+          occluderTopSlope,
+        );
+      },
+      restoreFull: () => {
+        heroBatch.restoreFull();
+        goldBatch.restoreFull();
+      },
+      restoreFp: () => {
+        heroBatch.restoreFp();
+        goldBatch.restoreFp();
+      },
+    };
   };
 
   // Outer & Upper Starry Vault Floating Mirrors (56 organically scattered mirrors of varied widths & lengths —
@@ -4688,20 +5463,22 @@ export function buildLabyrinthScene(
   const skyCanopyMirrorsGroup = innerCanopyBatch.group;
 
   // ---------------------------------------------------------------------------
-  // 5. Sculpted Gothic Candelabras & Sanctuary Crosses with Zero-Clipping OBB Solver
+  // 5. Sculpted Graveyard Crosses & Ritual / Stubby Ground Candles (OBB Safe)
   // ---------------------------------------------------------------------------
-  const {
-    standGeo,
-    waxGeo,
-    flameGeo,
-  } = createGothicCandleGeometries(true);
-  const { crossGeo } = createGothicCrossGeometries();
-  geometriesToDispose.push(
-    standGeo,
-    waxGeo,
-    flameGeo,
-    crossGeo,
-  );
+  const fallbackMazeProps = envPropsAssets
+    ? null
+    : {
+        ...createGothicCandleGeometries(true),
+        ...createGothicCrossGeometries(),
+      };
+  if (fallbackMazeProps) {
+    geometriesToDispose.push(
+      fallbackMazeProps.standGeo,
+      fallbackMazeProps.waxGeo,
+      fallbackMazeProps.flameGeo,
+      fallbackMazeProps.crossGeo,
+    );
+  }
 
   const sanctuaryAltarWorld = LANDMARKS.sanctuaryAltar.world;
   const isInsideSanctuaryDais = (wx: number, wz: number) =>
@@ -4795,8 +5572,8 @@ export function buildLabyrinthScene(
       if (isInsideRotunda(baseWx, baseWz, 5.45)) continue;
       if (isInsideSanctuaryDais(baseWx, baseWz)) continue;
 
-      // Exact top surface of terrace slate tile is baseWy - 0.04
-      const surfaceY = baseWy - 0.04;
+      // Exact top surface of terrace slate tile
+      const surfaceY = baseWy - TERRACE_DROP;
 
       for (const [ox, oz] of subTileOffsets) {
         const wx = baseWx + ox;
@@ -4813,49 +5590,249 @@ export function buildLabyrinthScene(
     return null;
   };
 
-  const validCandlePlacements: [number, number, number, number][] = [];
-  for (const [rawTx, rawTy] of CANDLE_COORDS) {
-    const scale = 0.88 + ((rawTx * 3 + rawTy * 7) % 5) * 0.07;
-    const spot = findSafeTerracePropSpot(rawTx, rawTy, 0.2 * scale);
+  type PropPose = [number, number, number, number, number, number, number];
+  const addPropInstancedLayer = (
+    targetGroup: THREE.Group,
+    poses: PropPose[],
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    castShadow = false,
+    disableFrustumCull = false,
+  ) => {
+    if (poses.length === 0) return;
+    const inst = new THREE.InstancedMesh(geo, mat, poses.length);
+    inst.castShadow = castShadow;
+    if (disableFrustumCull) {
+      inst.frustumCulled = false;
+    }
+    for (let i = 0; i < poses.length; i++) {
+      const [wx, wy, wz, rx, ry, rz, scale] = poses[i];
+      dummy.position.set(wx, wy, wz);
+      dummy.rotation.set(rx, ry, rz);
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    targetGroup.add(inst);
+  };
+
+  const isNearRotunda = (p: PropPose) =>
+    Math.hypot(p[0] - rotundaWorld.worldX, p[2] - rotundaWorld.worldZ) <= 16.0;
+
+  // 5A. Authentic Map224 Green-Flame Stubby Ground Candle Clusters
+  const greenStubbyPlacements: PropPose[] = [];
+  for (let i = 0; i < GREEN_CANDLE_COORDS.length; i++) {
+    const [rawTx, rawTy] = GREEN_CANDLE_COORDS[i];
+    if (rawTx <= 15 && rawTy <= 13) continue; // Sanctuary has dedicated twin green stubbies
+    const scale = 0.86 + ((rawTx * 5 + rawTy * 11) % 5) * 0.07;
+    const spot = findSafeTerracePropSpot(rawTx, rawTy, 0.19 * scale);
     if (!spot) continue;
-    validCandlePlacements.push([spot[0], spot[1], spot[2], scale]);
+    greenStubbyPlacements.push([
+      spot[0],
+      spot[1],
+      spot[2],
+      0,
+      ((i * 1.91) % (Math.PI * 2)),
+      0,
+      scale,
+    ]);
   }
 
-  const standInst = new THREE.InstancedMesh(
-    standGeo,
-    materials.gildedGold,
-    validCandlePlacements.length,
-  );
-  const waxInst = new THREE.InstancedMesh(
-    waxGeo,
-    materials.candleWax,
-    validCandlePlacements.length,
-  );
-  const flameInst = new THREE.InstancedMesh(
-    flameGeo,
-    materials.candleFlame,
-    validCandlePlacements.length,
-  );
-  standInst.castShadow = true;
-  waxInst.castShadow = true;
+  // 5B. Crimson Ritual Taper Candles & Warm Ground Stubby Clusters along Terraces
+  const ritualCandlePlacements: PropPose[] = [];
+  const warmStubbyPlacements: PropPose[] = [];
+  for (let i = 0; i < CANDLE_COORDS.length; i++) {
+    const [rawTx, rawTy] = CANDLE_COORDS[i];
+    if (rawTx <= 15 && rawTy <= 13) continue; // Sanctuary perimeter ring handled in buildGrandRoseSanctuary
+    const scale = 0.86 + ((rawTx * 3 + rawTy * 7) % 5) * 0.07;
+    const spot = findSafeTerracePropSpot(rawTx, rawTy, 0.19 * scale);
+    if (!spot) continue;
+    const pose: PropPose = [
+      spot[0],
+      spot[1],
+      spot[2],
+      0,
+      ((i * 1.37) % (Math.PI * 2)),
+      0,
+      scale,
+    ];
+    if (envPropsAssets && i % 4 === 0) {
+      warmStubbyPlacements.push(pose);
+    } else {
+      ritualCandlePlacements.push(pose);
+    }
+  }
 
-  validCandlePlacements.forEach(([wx, wy, wz, scale], i) => {
-    dummy.position.set(wx, wy, wz);
-    dummy.rotation.set(0, ((i * 1.37) % (Math.PI * 2)), 0);
-    dummy.scale.setScalar(scale);
-    dummy.updateMatrix();
-    standInst.setMatrixAt(i, dummy.matrix);
-    waxInst.setMatrixAt(i, dummy.matrix);
-    flameInst.setMatrixAt(i, dummy.matrix);
-  });
+  const bronzeStandMat = envPropsAssets?.bronzeMat ?? materials.gildedGold;
+  const crimsonWaxMat = envPropsAssets?.crimsonWaxMat ?? materials.candleWax;
+  const stubbyWaxMat = envPropsAssets?.stubbyWaxMat ?? materials.candleWax;
 
-  standInst.instanceMatrix.needsUpdate = true;
-  waxInst.instanceMatrix.needsUpdate = true;
-  flameInst.instanceMatrix.needsUpdate = true;
-  standInst.computeBoundingSphere();
-  waxInst.computeBoundingSphere();
-  flameInst.computeBoundingSphere();
-  fullMazeFloorAndPropsGroup.add(standInst, waxInst, flameInst);
+  if (envPropsAssets) {
+    // Main maze candles
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      ritualCandlePlacements,
+      envPropsAssets.ritualStandGeo,
+      bronzeStandMat,
+      true,
+    );
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      ritualCandlePlacements,
+      envPropsAssets.ritualWaxGeo,
+      crimsonWaxMat,
+      true,
+    );
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      ritualCandlePlacements,
+      envPropsAssets.ritualFlameGeo,
+      materials.candleFlame,
+    );
+
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      warmStubbyPlacements,
+      envPropsAssets.stubbyBaseGeo,
+      bronzeStandMat,
+      true,
+    );
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      warmStubbyPlacements,
+      envPropsAssets.stubbyWaxGeo,
+      stubbyWaxMat,
+      true,
+    );
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      warmStubbyPlacements,
+      envPropsAssets.stubbyFlameGeo,
+      materials.candleFlame,
+    );
+
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      greenStubbyPlacements,
+      envPropsAssets.stubbyBaseGeo,
+      bronzeStandMat,
+      true,
+    );
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      greenStubbyPlacements,
+      envPropsAssets.stubbyWaxGeo,
+      stubbyWaxMat,
+      true,
+    );
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      greenStubbyPlacements,
+      envPropsAssets.stubbyFlameGeo,
+      materials.greenCandleFlame,
+    );
+
+    // Local <=16m Rotunda mirror reflection candle batches
+    const localRitual = ritualCandlePlacements.filter(isNearRotunda);
+    const localWarmStub = warmStubbyPlacements.filter(isNearRotunda);
+    const localGreenStub = greenStubbyPlacements.filter(isNearRotunda);
+    addPropInstancedLayer(
+      rotundaLocalCorridorGroup,
+      localRitual,
+      envPropsAssets.ritualStandGeo,
+      bronzeStandMat,
+      false,
+      true,
+    );
+    addPropInstancedLayer(
+      rotundaLocalCorridorGroup,
+      localRitual,
+      envPropsAssets.ritualWaxGeo,
+      crimsonWaxMat,
+      false,
+      true,
+    );
+    addPropInstancedLayer(
+      rotundaLocalCorridorGroup,
+      localRitual,
+      envPropsAssets.ritualFlameGeo,
+      materials.candleFlame,
+      false,
+      true,
+    );
+    addPropInstancedLayer(
+      rotundaLocalCorridorGroup,
+      localWarmStub,
+      envPropsAssets.stubbyBaseGeo,
+      bronzeStandMat,
+      false,
+      true,
+    );
+    addPropInstancedLayer(
+      rotundaLocalCorridorGroup,
+      localWarmStub,
+      envPropsAssets.stubbyWaxGeo,
+      stubbyWaxMat,
+      false,
+      true,
+    );
+    addPropInstancedLayer(
+      rotundaLocalCorridorGroup,
+      localWarmStub,
+      envPropsAssets.stubbyFlameGeo,
+      materials.candleFlame,
+      false,
+      true,
+    );
+    addPropInstancedLayer(
+      rotundaLocalCorridorGroup,
+      localGreenStub,
+      envPropsAssets.stubbyBaseGeo,
+      bronzeStandMat,
+      false,
+      true,
+    );
+    addPropInstancedLayer(
+      rotundaLocalCorridorGroup,
+      localGreenStub,
+      envPropsAssets.stubbyWaxGeo,
+      stubbyWaxMat,
+      false,
+      true,
+    );
+    addPropInstancedLayer(
+      rotundaLocalCorridorGroup,
+      localGreenStub,
+      envPropsAssets.stubbyFlameGeo,
+      materials.greenCandleFlame,
+      false,
+      true,
+    );
+  } else if (fallbackMazeProps) {
+    const allFallback = [...ritualCandlePlacements, ...greenStubbyPlacements];
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      allFallback,
+      fallbackMazeProps.standGeo,
+      materials.gildedGold,
+      true,
+    );
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      allFallback,
+      fallbackMazeProps.waxGeo,
+      materials.candleWax,
+      true,
+    );
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      allFallback,
+      fallbackMazeProps.flameGeo,
+      materials.candleFlame,
+    );
+  }
 
   // Align each Graveyard Latin Cross parallel to the nearest corridor mirror wall
   const findNearestMirrorYaw = (wx: number, wz: number, fallbackYaw: number): number => {
@@ -4917,7 +5894,23 @@ export function buildLabyrinthScene(
     return true;
   };
 
-  const validCrossPlacements: [number, number, number, number, number, number, number][] = [];
+  const crossTallPlacements: PropPose[] = [];
+  const crossWeatheredPlacements: PropPose[] = [];
+  const crossCandledPlacements: PropPose[] = [];
+  const pushCrossVariant = (pose: PropPose, seedIdx: number) => {
+    const distRotunda = Math.hypot(
+      pose[0] - rotundaWorld.worldX,
+      pose[2] - rotundaWorld.worldZ,
+    );
+    if (envPropsAssets && (seedIdx % 5 === 1 || (distRotunda <= 20.0 && seedIdx % 3 === 0))) {
+      crossCandledPlacements.push(pose);
+    } else if (envPropsAssets && seedIdx % 3 === 0) {
+      crossWeatheredPlacements.push(pose);
+    } else {
+      crossTallPlacements.push(pose);
+    }
+  };
+
   for (let idx = 0; idx < CROSS_COORDS.length; idx++) {
     const [rawTx, rawTy] = CROSS_COORDS[idx];
     const h = Math.sin(rawTx * 31.7 + rawTy * 17.3) * 1000;
@@ -4929,7 +5922,7 @@ export function buildLabyrinthScene(
     const [wx, wy, wz] = spot;
     const rotY = findNearestMirrorYaw(wx, wz, (Math.round(f * 4) * Math.PI) * 0.5);
 
-    // Authentic graveyard tilt matching map224_d58af068.png (-15° .. +15° parallel to wall)
+    // Authentic graveyard tilt matching map224_base.png (-15° .. +15° parallel to wall)
     const signZ = idx % 2 === 0 ? 1 : -1;
     const desiredTiltZ = signZ * (0.11 + f * 0.15);
     const desiredTiltX = (Math.cos(rawTx + rawTy) - 0.5) * 0.08;
@@ -4945,63 +5938,134 @@ export function buildLabyrinthScene(
         break;
       }
     }
-    validCrossPlacements.push([wx, wy, wz, finalRx, rotY, finalRz, scale]);
+    pushCrossVariant([wx, wy, wz, finalRx, rotY, finalRz, scale], idx);
 
-    // Companion secondary graveyard cross on cluster spots (matching the paired/staggered crosses in map224.png)
-    if (idx % 2 === 0) {
-      const compScale = scale * (0.66 + (f * 0.16));
+    // Companion secondary & occasional 3rd graveyard cross on cluster spots
+    const compCount = idx % 5 === 0 ? 2 : idx % 2 === 0 ? 1 : 0;
+    for (let c = 0; c < compCount; c++) {
+      const compScale = scale * (0.64 + (f * 0.16) - c * 0.08);
       const compSpot = findSafeTerracePropSpot(rawTx, rawTy, 0.2 * compScale);
-      if (compSpot) {
-        const [cwx, cwy, cwz] = compSpot;
-        const compRotY = findNearestMirrorYaw(cwx, cwz, rotY);
-        const compDesiredRz = -signZ * (0.14 + (1.0 - f) * 0.14);
-        const compDesiredRx = -desiredTiltX * 0.8;
-        for (const factor of [1.0, 0.5, 0.0]) {
-          const testRx = compDesiredRx * factor;
-          const testRz = compDesiredRz * factor;
-          if (isCrossPoseSafe(cwx, cwy, cwz, testRx, compRotY, testRz, compScale)) {
-            validCrossPlacements.push([
-              cwx,
-              cwy,
-              cwz,
-              testRx,
-              compRotY,
-              testRz,
-              compScale,
-            ]);
-            break;
-          }
+      if (!compSpot) continue;
+      const [cwx, cwy, cwz] = compSpot;
+      const compRotY = findNearestMirrorYaw(cwx, cwz, rotY + (c === 1 ? 0.35 : 0));
+      const compDesiredRz = (c === 0 ? -signZ : signZ) * (0.14 + (1.0 - f) * 0.14);
+      const compDesiredRx = -desiredTiltX * (c === 0 ? 0.8 : 1.1);
+      for (const factor of [1.0, 0.5, 0.0]) {
+        const testRx = compDesiredRx * factor;
+        const testRz = compDesiredRz * factor;
+        if (isCrossPoseSafe(cwx, cwy, cwz, testRx, compRotY, testRz, compScale)) {
+          pushCrossVariant(
+            [cwx, cwy, cwz, testRx, compRotY, testRz, compScale],
+            idx + c + 1,
+          );
+          break;
         }
       }
     }
   }
 
-  const crossInst = new THREE.InstancedMesh(
-    crossGeo,
-    materials.wroughtIron,
-    validCrossPlacements.length,
-  );
-  crossInst.castShadow = true;
+  const crossMat = envPropsAssets?.crossMat ?? materials.wroughtIron;
+  if (envPropsAssets) {
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      crossTallPlacements,
+      envPropsAssets.crossTallGeo,
+      crossMat,
+      true,
+    );
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      crossWeatheredPlacements,
+      envPropsAssets.crossWeatheredGeo,
+      crossMat,
+      true,
+    );
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      crossCandledPlacements,
+      envPropsAssets.crossCandledBodyGeo,
+      crossMat,
+      true,
+    );
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      crossCandledPlacements,
+      envPropsAssets.crossCandledWaxGeo,
+      crimsonWaxMat,
+      true,
+    );
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      crossCandledPlacements,
+      envPropsAssets.crossCandledFlameGeo,
+      materials.candleFlame,
+    );
 
-  validCrossPlacements.forEach(([wx, wy, wz, rx, ry, rz, scale], i) => {
-    dummy.position.set(wx, wy, wz);
-    dummy.rotation.set(rx, ry, rz);
-    dummy.scale.setScalar(scale);
-    dummy.updateMatrix();
-    crossInst.setMatrixAt(i, dummy.matrix);
-  });
-
-  crossInst.instanceMatrix.needsUpdate = true;
-  crossInst.computeBoundingSphere();
-  fullMazeFloorAndPropsGroup.add(crossInst);
+    // Local <=16m Rotunda mirror reflection cross batches
+    const localTall = crossTallPlacements.filter(isNearRotunda);
+    const localWeathered = crossWeatheredPlacements.filter(isNearRotunda);
+    const localCandled = crossCandledPlacements.filter(isNearRotunda);
+    addPropInstancedLayer(
+      rotundaLocalCorridorGroup,
+      localTall,
+      envPropsAssets.crossTallGeo,
+      crossMat,
+      false,
+      true,
+    );
+    addPropInstancedLayer(
+      rotundaLocalCorridorGroup,
+      localWeathered,
+      envPropsAssets.crossWeatheredGeo,
+      crossMat,
+      false,
+      true,
+    );
+    addPropInstancedLayer(
+      rotundaLocalCorridorGroup,
+      localCandled,
+      envPropsAssets.crossCandledBodyGeo,
+      crossMat,
+      false,
+      true,
+    );
+    addPropInstancedLayer(
+      rotundaLocalCorridorGroup,
+      localCandled,
+      envPropsAssets.crossCandledWaxGeo,
+      crimsonWaxMat,
+      false,
+      true,
+    );
+    addPropInstancedLayer(
+      rotundaLocalCorridorGroup,
+      localCandled,
+      envPropsAssets.crossCandledFlameGeo,
+      materials.candleFlame,
+      false,
+      true,
+    );
+  } else if (fallbackMazeProps) {
+    addPropInstancedLayer(
+      fullMazeFloorAndPropsGroup,
+      crossTallPlacements,
+      fallbackMazeProps.crossGeo,
+      materials.wroughtIron,
+      true,
+    );
+  }
 
   // ---------------------------------------------------------------------------
   // 6. Hero Landmarks, 99 Game Events, Foreground Framing & Cathedral Backdrop
   // ---------------------------------------------------------------------------
+  const sanctuaryMirrorAssets = heroMirrorAssets ?? ornateMirrorAssets;
+  const rotundaMirrorAssets = heroMirrorAssets ?? ornateMirrorAssets;
+
   const sanctuaryGroup = buildGrandRoseSanctuary(
     materials,
     geometriesToDispose,
-    ornateMirrorAssets,
+    sanctuaryMirrorAssets,
+    envPropsAssets,
   );
   const {
     rotundaGroup,
@@ -5012,7 +6076,9 @@ export function buildLabyrinthScene(
     materials,
     geometriesToDispose,
     isSoftwareGl,
-    ornateMirrorAssets,
+    rotundaMirrorAssets,
+    envPropsAssets,
+    floorKitAssets,
   );
   const eventsGroup = buildOriginalGameEventsGroup(
     materials,
@@ -5022,6 +6088,7 @@ export function buildLabyrinthScene(
     materials,
     geometriesToDispose,
     ornateMirrorAssets,
+    heroMirrorAssets,
   );
   const {
     cathedralGroup,
@@ -5034,6 +6101,7 @@ export function buildLabyrinthScene(
     materials,
     geometriesToDispose,
     cathedralWindowAssets,
+    harpaeWindowAssets,
   );
   cathedralGroup.add(outerFloatingMirrorsGroup, skyCanopyMirrorsGroup);
 
@@ -6160,28 +7228,68 @@ export function buildLabyrinthScene(
     if (isHorrorActive !== prevHorrorActive) {
       prevHorrorActive = isHorrorActive;
       lastReflCamX = 1e9;
-      if (ornateMirrorAssets) {
+      for (const mirrorAssets of [ornateMirrorAssets, heroMirrorAssets]) {
+        if (!mirrorAssets) continue;
         if (isHorrorActive) {
-          ornateMirrorAssets.frameMat?.color.setHex(0x6e7352);
-          ornateMirrorAssets.frameBackMat?.color.setHex(0x52573c);
-          ornateMirrorAssets.roseMat?.color.setHex(0x6e7352);
-          ornateMirrorAssets.pedestalMat?.color.setHex(0x545d56);
-          ornateMirrorAssets.backingMat?.color.setHex(0x58625c);
+          mirrorAssets.frameMat?.color.setHex(0x6e7352);
+          mirrorAssets.frameBackMat?.color.setHex(0x52573c);
+          mirrorAssets.roseMat?.color.setHex(0x6e7352);
+          mirrorAssets.pedestalMat?.color.setHex(0x545d56);
+          mirrorAssets.backingMat?.color.setHex(0x58625c);
         } else {
-          ornateMirrorAssets.frameMat?.color.setHex(0xffffff);
-          ornateMirrorAssets.frameBackMat?.color.setHex(0xb8ad92);
-          ornateMirrorAssets.roseMat?.color.setHex(0xffffff);
-          ornateMirrorAssets.pedestalMat?.color.setHex(0xffffff);
-          ornateMirrorAssets.backingMat?.color.setHex(0xffffff);
+          mirrorAssets.frameMat?.color.setHex(0xffffff);
+          mirrorAssets.frameBackMat?.color.setHex(
+            mirrorAssets.isHeroVariant ? 0xb8ad92 : 0xdcc27a,
+          );
+          mirrorAssets.roseMat?.color.setHex(0xffffff);
+          mirrorAssets.pedestalMat?.color.setHex(0xffffff);
+          mirrorAssets.backingMat?.color.setHex(0xffffff);
         }
       }
-      if (cathedralWindowAssets?.glassMat) {
+      for (const winAssets of [cathedralWindowAssets, harpaeWindowAssets]) {
+        if (winAssets?.glassMat) {
+          if (isHorrorActive) {
+            winAssets.glassMat.emissive.setHex(0x0e2420);
+            winAssets.glassMat.emissiveIntensity = 0.14;
+          } else {
+            winAssets.glassMat.emissive.setHex(0xffffff);
+            winAssets.glassMat.emissiveIntensity = 1.05;
+          }
+        }
+      }
+      if (envPropsAssets) {
         if (isHorrorActive) {
-          cathedralWindowAssets.glassMat.emissive.setHex(0x0e2420);
-          cathedralWindowAssets.glassMat.emissiveIntensity = 0.14;
+          envPropsAssets.crossMat?.color.setHex(0xb2c8be);
+          if (envPropsAssets.crossMat) {
+            envPropsAssets.crossMat.envMapIntensity = 0.16;
+            envPropsAssets.crossMat.emissiveIntensity = 0.32;
+          }
+          envPropsAssets.bronzeMat?.color.setHex(0x8a7e4a);
+          if (envPropsAssets.bronzeMat) {
+            envPropsAssets.bronzeMat.envMapIntensity = 0.25;
+          }
+          if (envPropsAssets.crimsonWaxMat) {
+            envPropsAssets.crimsonWaxMat.emissiveIntensity = 0.58;
+          }
+          if (envPropsAssets.stubbyWaxMat) {
+            envPropsAssets.stubbyWaxMat.emissiveIntensity = 0.45;
+          }
         } else {
-          cathedralWindowAssets.glassMat.emissive.setHex(0xffffff);
-          cathedralWindowAssets.glassMat.emissiveIntensity = 1.05;
+          envPropsAssets.crossMat?.color.setHex(0xffffff);
+          if (envPropsAssets.crossMat) {
+            envPropsAssets.crossMat.envMapIntensity = 0.55;
+            envPropsAssets.crossMat.emissiveIntensity = 0.18;
+          }
+          envPropsAssets.bronzeMat?.color.setHex(0xffffff);
+          if (envPropsAssets.bronzeMat) {
+            envPropsAssets.bronzeMat.envMapIntensity = 0.95;
+          }
+          if (envPropsAssets.crimsonWaxMat) {
+            envPropsAssets.crimsonWaxMat.emissiveIntensity = 0.42;
+          }
+          if (envPropsAssets.stubbyWaxMat) {
+            envPropsAssets.stubbyWaxMat.emissiveIntensity = 0.34;
+          }
         }
       }
     }
@@ -6223,14 +7331,15 @@ export function buildLabyrinthScene(
         cm.material.dispose();
       }
       geometriesToDispose.forEach((g) => g.dispose());
-      if (ornateMirrorAssets) {
+      for (const mirrorAssets of [ornateMirrorAssets, heroMirrorAssets]) {
+        if (!mirrorAssets) continue;
         const texSet = new Set<THREE.Texture>();
         const mats = [
-          ornateMirrorAssets.frameMat,
-          ornateMirrorAssets.frameBackMat,
-          ornateMirrorAssets.backingMat,
-          ornateMirrorAssets.pedestalMat,
-          ornateMirrorAssets.roseMat,
+          mirrorAssets.frameMat,
+          mirrorAssets.frameBackMat,
+          mirrorAssets.backingMat,
+          mirrorAssets.pedestalMat,
+          mirrorAssets.roseMat,
         ];
         for (const m of mats) {
           collectMaterialTextures(m, texSet);
@@ -6238,13 +7347,28 @@ export function buildLabyrinthScene(
         }
         for (const t of texSet) t.dispose();
       }
-      if (cathedralWindowAssets) {
+      for (const winAssets of [cathedralWindowAssets, harpaeWindowAssets]) {
+        if (!winAssets) continue;
         const texSet = new Set<THREE.Texture>();
         const mats = [
-          cathedralWindowAssets.stoneMat,
-          cathedralWindowAssets.goldMat,
-          cathedralWindowAssets.leadMat,
-          cathedralWindowAssets.glassMat,
+          winAssets.stoneMat,
+          winAssets.goldMat,
+          winAssets.leadMat,
+          winAssets.glassMat,
+        ];
+        for (const m of mats) {
+          collectMaterialTextures(m, texSet);
+          m?.dispose();
+        }
+        for (const t of texSet) t.dispose();
+      }
+      if (envPropsAssets) {
+        const texSet = new Set<THREE.Texture>();
+        const mats = [
+          envPropsAssets.crossMat,
+          envPropsAssets.bronzeMat,
+          envPropsAssets.crimsonWaxMat,
+          envPropsAssets.stubbyWaxMat,
         ];
         for (const m of mats) {
           collectMaterialTextures(m, texSet);

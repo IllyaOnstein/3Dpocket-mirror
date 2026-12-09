@@ -443,9 +443,9 @@ export interface MirrorReflectionTuningParams {
 
 export const DEFAULT_MIRROR_REFLECTION_TUNING: Readonly<MirrorReflectionTuningParams> =
   {
-    distanceRatio: 0.18,
+    distanceRatio: 0.5,
     depthOffset: 0.0,
-    verticalOffset: -0.1,
+    verticalOffset: 0.05,
     characterScale: FP_CHARACTER_SCALE,
     eyeHeight: PLAYER_EYE_HEIGHT,
     lateralOffset: 0.0,

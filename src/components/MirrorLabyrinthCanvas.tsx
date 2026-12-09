@@ -27,10 +27,14 @@ import {
 import {
   buildLabyrinthScene,
   disposeCathedralWindowGlbGeometries,
+  disposeEnvPropsGlbGeometries,
   disposeFloorKitGlbGeometries,
   disposeOrnateMirrorGlbGeometries,
   loadCathedralWindowGlbGeometries,
+  loadEnvPropsGlbGeometries,
   loadFloorKitGlbGeometries,
+  loadHarpaeWindowGlbGeometries,
+  loadHeroMirrorGlbGeometries,
   loadOrnateMirrorGlbGeometries,
 } from "../maze/geometryBuilders";
 import {
@@ -347,19 +351,28 @@ export const MirrorLabyrinthCanvas: React.FC<MirrorLabyrinthCanvasProps> = ({
 
       const [
         ornateMirrorAssets,
+        heroMirrorAssets,
         cathedralWindowAssets,
+        harpaeWindowAssets,
         floorKitAssets,
+        envPropsAssets,
         map224FloorTextures,
       ] = await Promise.all([
         loadOrnateMirrorGlbGeometries(),
+        loadHeroMirrorGlbGeometries(),
         loadCathedralWindowGlbGeometries(),
+        loadHarpaeWindowGlbGeometries(),
         loadFloorKitGlbGeometries(),
+        loadEnvPropsGlbGeometries(),
         loadMap224FloorTextures(),
       ]);
       if (cancelled) {
         disposeOrnateMirrorGlbGeometries(ornateMirrorAssets, true);
+        disposeOrnateMirrorGlbGeometries(heroMirrorAssets, true);
         disposeCathedralWindowGlbGeometries(cathedralWindowAssets, true);
+        disposeCathedralWindowGlbGeometries(harpaeWindowAssets, true);
         disposeFloorKitGlbGeometries(floorKitAssets);
+        disposeEnvPropsGlbGeometries(envPropsAssets, true);
         disposeMap224FloorTextures(map224FloorTextures);
         return;
       }
@@ -483,10 +496,16 @@ export const MirrorLabyrinthCanvas: React.FC<MirrorLabyrinthCanvasProps> = ({
         ornateMirrorAssets,
         cathedralWindowAssets,
         floorKitAssets,
+        envPropsAssets,
+        heroMirrorAssets,
+        harpaeWindowAssets,
       );
       disposeOrnateMirrorGlbGeometries(ornateMirrorAssets);
+      disposeOrnateMirrorGlbGeometries(heroMirrorAssets);
       disposeCathedralWindowGlbGeometries(cathedralWindowAssets);
+      disposeCathedralWindowGlbGeometries(harpaeWindowAssets);
       disposeFloorKitGlbGeometries(floorKitAssets);
+      disposeEnvPropsGlbGeometries(envPropsAssets);
       scene.add(built.rootGroup);
       scene.add(built.foregroundGroup);
       scene.add(built.godRaysGroup);

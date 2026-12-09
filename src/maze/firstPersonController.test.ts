@@ -96,7 +96,7 @@ describe("Goldia First-Person Controller & Mirror Reflection Alignment", () => {
     assert.equal(runState.gaitMode, "run");
   });
 
-  it("pulls Goldia closer to the mirror plane and lowers her vertical placement for natural first-person reflections", () => {
+  it("pulls Goldia closer to the mirror plane and applies default vertical offset for natural first-person reflections", () => {
     // North mirror at z = -3.68, normal = (0, 0, +1), player at (-2.0, -2.0) (dPlayer = 1.68m)
     const centralRefl = computeMirrorReflectedGoldiaTransform({
       fpX: -2.0,
@@ -110,10 +110,10 @@ describe("Goldia First-Person Controller & Mirror Reflection Alignment", () => {
     });
     assert.equal(centralRefl.reflX, -2.0);
     assert.ok(
-      centralRefl.reflZ < -3.2 && centralRefl.reflZ > -3.55,
-      `Expected reflZ to be pulled closer to North mirror (-3.68), got ${centralRefl.reflZ}`,
+      Math.abs(centralRefl.reflZ - -2.84) < 1e-5,
+      `Expected reflZ at 50% distanceRatio (-2.84), got ${centralRefl.reflZ}`,
     );
-    assert.ok(centralRefl.reflY < -5.82);
+    assert.ok(Math.abs(centralRefl.reflY - (-5.82 + 0.05)) < 1e-5);
     assert.equal(centralRefl.characterScale, FP_CHARACTER_SCALE);
 
     // Corridor mirror at z = -1.04, normal = (0, 0, +1), player at (12.5, 0.2)
@@ -128,8 +128,8 @@ describe("Goldia First-Person Controller & Mirror Reflection Alignment", () => {
       isCharacterOnlyMirror: true,
     });
     assert.equal(corridorRefl.reflX, 12.5);
-    assert.ok(corridorRefl.reflZ < -0.65 && corridorRefl.reflZ > -0.9);
-    assert.ok(Math.abs(corridorRefl.reflY - -6.141) < 1e-3);
+    assert.ok(Math.abs(corridorRefl.reflZ - -0.42) < 1e-5);
+    assert.ok(Math.abs(corridorRefl.reflY - -5.975) < 1e-3);
   });
 
   it("applies user-adjustable mirror reflection tuning parameters and presets accurately", () => {
